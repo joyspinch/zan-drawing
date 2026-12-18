@@ -12,6 +12,7 @@ using System.Threading;
 
 namespace Zan.Drawing.Imaging.Codecs;
 
+[ThreadSafe]
 internal class WebpVp8Decoder {
     private const int Bps = 32;
     private const int YOff = 32 + 8;                 // BPS * 1 + 8
@@ -426,7 +427,7 @@ internal class WebpVp8Decoder {
         nint slotFree = (nint)0;
         nint rowReady = (nint)0;
         nint done = (nint)0;
-        int[] abort = new int[1];
+        AtomicInt abort = new AtomicInt(0);
         if (threaded) {
             slotFree = Semaphore.Create(this.ringRows, this.ringRows);
             rowReady = Semaphore.Create(0, mbH + 1);
@@ -436,7 +437,7 @@ internal class WebpVp8Decoder {
             } else if (!Thread.Start(() => {
                 for (int y = 0; y < mbH; y = y + 1) {
                     Semaphore.Wait(rowReady);
-                    if (abort[0] != 0) {
+                    if (abort.Load() != 0) {
                         break;
                     }
                     this.ConsumeRow(y);
@@ -450,7 +451,7 @@ internal class WebpVp8Decoder {
         bool ok = this.ProduceRows(threaded, slotFree, rowReady);
         if (threaded) {
             if (!ok) {
-                abort[0] = 1;
+                abort.Store(1);
                 Semaphore.Release(rowReady);
             }
             Semaphore.Wait(done);
@@ -464,6 +465,7 @@ internal class WebpVp8Decoder {
         if (done != (nint)0) {
             Semaphore.Destroy(done);
         }
+        abort.Dispose();
         return ok;
     }
 
