@@ -35,8 +35,8 @@ public static class ImageCacheEngine {
     private static List<ImageAnimEntry> animTable = null;
 
     private static int asyncLock = 0;
-    private static List<string> asyncKeys = null;
-    private static List<int> asyncMaxDims = null;
+    private static Queue<string> asyncKeys = null;
+    private static Queue<int> asyncMaxDims = null;
     private static HashSet<string> asyncInFlight = null;
 #if !WASM32
     private static bool asyncWorkerStarted = false;
@@ -585,16 +585,16 @@ public static class ImageCacheEngine {
         ImageCacheEngine.AcquireAsyncLock();
         try {
             if (ImageCacheEngine.asyncKeys == null) {
-                ImageCacheEngine.asyncKeys = new List<string>();
-                ImageCacheEngine.asyncMaxDims = new List<int>();
+                ImageCacheEngine.asyncKeys = new Queue<string>();
+                ImageCacheEngine.asyncMaxDims = new Queue<int>();
                 ImageCacheEngine.asyncInFlight = new HashSet<string>();
             }
-            if (!ImageCacheEngine.asyncInFlight.Contains(key) && ImageCacheEngine.asyncKeys.Count < 4096) {
+            if (!ImageCacheEngine.asyncInFlight.Contains(key) && ImageCacheEngine.asyncKeys.Count() < 4096) {
                 ImageCacheEngine.asyncInFlight.Add(key);
-                ImageCacheEngine.asyncKeys.Add(key);
-                ImageCacheEngine.asyncMaxDims.Add(maxDim);
+                ImageCacheEngine.asyncKeys.Enqueue(key);
+                ImageCacheEngine.asyncMaxDims.Enqueue(maxDim);
             }
-            if (!ImageCacheEngine.asyncWorkerStarted && ImageCacheEngine.asyncKeys.Count > 0) {
+            if (!ImageCacheEngine.asyncWorkerStarted && ImageCacheEngine.asyncKeys.Count() > 0) {
                 ImageCacheEngine.asyncWorkerStarted = true;
                 if (!Thread.Start(ImageCacheEngine.AsyncDecodeWorker)) {
                     ImageCacheEngine.asyncWorkerStarted = false;
@@ -639,11 +639,9 @@ public static class ImageCacheEngine {
                     ImageCacheEngine.asyncInFlight.Remove(finishedKey);
                     finishedKey = null;
                 }
-                if (ImageCacheEngine.asyncKeys != null && ImageCacheEngine.asyncKeys.Count > 0) {
-                    nextKey = ImageCacheEngine.asyncKeys[0];
-                    nextMax = ImageCacheEngine.asyncMaxDims[0];
-                    ImageCacheEngine.asyncKeys.RemoveAt(0);
-                    ImageCacheEngine.asyncMaxDims.RemoveAt(0);
+                if (ImageCacheEngine.asyncKeys != null && ImageCacheEngine.asyncKeys.Count() > 0) {
+                    nextKey = ImageCacheEngine.asyncKeys.Dequeue();
+                    nextMax = ImageCacheEngine.asyncMaxDims.Dequeue();
                 } else {
                     ImageCacheEngine.asyncWorkerStarted = false;
                     return;

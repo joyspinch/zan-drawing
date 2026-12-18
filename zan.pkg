@@ -4,7 +4,8 @@ version = "1.0.0"
 description = "2D drawing primitives, image buffer, pixel operations, raw document printing (Zan.Drawing), and image decoding/caching (Zan.Drawing.Imaging.ImageCodec)"
 author = "Zan Team"
 license = "MIT"
+capabilities = ["File", "Native", "Process"]
 
 [dependencies]
-Zan.Diagnostics = "^1.0.0"
-Zan.IO = "^1.0.0"
+Zan.Diagnostics = { version = "^1.0.0", source = "github:joyspinch/zan-diagnostics#main" }
+Zan.IO = { version = "^1.0.0", source = "github:joyspinch/zan-io#main" }
