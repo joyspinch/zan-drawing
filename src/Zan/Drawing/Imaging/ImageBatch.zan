@@ -6,6 +6,52 @@ using Zan.Drawing;
 
 namespace Zan.Drawing.Imaging;
 
+// 线程安全批处理执行上下文：各工作线程通过原子下标领取互不重叠的槽位。
+[ThreadSafe]
+internal class ImageBatchWorker {
+    internal readonly List<string> files;
+    internal readonly string[] outPaths;
+    internal readonly ImageBatchItemResult[] slots;
+    internal readonly ImageBatchOptions options;
+    internal readonly int total;
+    internal readonly nint nextIdx;
+    internal readonly nint doneCount;
+    internal readonly nint doneSem;
+
+    internal ImageBatchWorker(List<string> files, string[] outPaths, ImageBatchItemResult[] slots,
+                              ImageBatchOptions options, int total, nint nextIdx, nint doneCount, nint doneSem) {
+        this.files = files;
+        this.outPaths = outPaths;
+        this.slots = slots;
+        this.options = options;
+        this.total = total;
+        this.nextIdx = nextIdx;
+        this.doneCount = doneCount;
+        this.doneSem = doneSem;
+    }
+
+    internal void Run() {
+        try {
+            while (true) {
+                int idx = (int)AtomicInt.NativeAdd(this.nextIdx, 1) - 1;
+                if (idx >= this.total) break;
+                ImageBatchItemResult item = ImageBatch.ProcessOne(this.files[idx], this.outPaths[idx], this.options);
+                this.slots[idx] = item;
+                int done = (int)AtomicInt.NativeAdd(this.doneCount, 1);
+                if (this.options.OnProgress != null) {
+                    try {
+                        this.options.OnProgress(done, this.total, item.InputPath, item.Succeeded);
+                    } catch (Exception) {
+                        // 进度回调异常不终止当前工作线程
+                    }
+                }
+            }
+        } finally {
+            Semaphore.Release(this.doneSem);
+        }
+    }
+}
+
 // 多线程/单线程图片批处理流水线（无 GUI 依赖，适用于服务端与 CLI 工具）。
 public class ImageBatch {
     public static bool IsSupportedInputExtension(string path) {
@@ -79,29 +125,11 @@ public class ImageBatch {
                 if (nextIdx == 0 || doneCount == 0 || doneSem == 0) {
                     throw new InvalidOperationException("ImageBatch: failed to allocate native sync primitives");
                 }
+                ImageBatchWorker worker = new ImageBatchWorker(files, outPaths, slots, options, total, nextIdx, doneCount, doneSem);
                 for (int w = 0; w < workers; w = w + 1) {
                     bool started = false;
                     try {
-                        started = Thread.Start(() => {
-                            try {
-                                while (true) {
-                                    int idx = (int)AtomicInt.NativeAdd(nextIdx, 1) - 1;
-                                    if (idx >= total) break;
-                                    ImageBatchItemResult item = ImageBatch.ProcessOne(files[idx], outPaths[idx], options);
-                                    slots[idx] = item;
-                                    int done = (int)AtomicInt.NativeAdd(doneCount, 1);
-                                    if (options.OnProgress != null) {
-                                        try {
-                                            options.OnProgress(done, total, item.InputPath, item.Succeeded);
-                                        } catch (Exception) {
-                                            // 进度回调异常不终止当前工作线程
-                                        }
-                                    }
-                                }
-                            } finally {
-                                Semaphore.Release(doneSem);
-                            }
-                        });
+                        started = Thread.Start(worker.Run);
                     } catch (Exception) {
                         started = false;
                     }
@@ -178,7 +206,7 @@ public class ImageBatch {
         return paths;
     }
 
-    private static ImageBatchItemResult ProcessOne(string inputPath, string outputPath, ImageBatchOptions opt) {
+    internal static ImageBatchItemResult ProcessOne(string inputPath, string outputPath, ImageBatchOptions opt) {
         ImageBatchItemResult res = new ImageBatchItemResult();
         res.InputPath = inputPath;
         res.OutputPath = outputPath;
