@@ -649,7 +649,7 @@ public static class ImageCacheEngine {
             } finally {
                 ImageCacheEngine.ReleaseAsyncLock();
             }
-            try { ImageCacheEngine.GetMax(nextKey, nextMax); } catch (Exception) { }
+            try { ImageCacheEngine.GetMax(nextKey, nextMax); } catch (Exception) { /* best-effort: ignore non-fatal fallback/cleanup failure */ }
             finishedKey = nextKey;
         }
     }

@@ -63,7 +63,7 @@ public class RawPrinter {
             }
         } finally {
             if (documentStarted && !documentEnded) {
-                try { backend.Abort(); } catch (Exception) { }
+                try { backend.Abort(); } catch (Exception) { /* best-effort: preserve original error over resource close/dispose failure */ }
             }
             if (!backend.Close()) { success = false; }
         }
