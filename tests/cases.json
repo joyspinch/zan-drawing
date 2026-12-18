@@ -1,0 +1,47 @@
+{
+  "hardware_accel_pipeline": {
+    "arc": true,
+    "out": "tests/conformance/hardware_accel_pipeline.out",
+    "src": "tests/conformance/hardware_accel_pipeline.zan"
+  },
+  "hw_crypto_pixel": {
+    "arc": true,
+    "out": "tests/conformance/hw_crypto_pixel.out",
+    "src": "tests/conformance/hw_crypto_pixel.zan"
+  },
+  "image_buffer": {
+    "arc": true,
+    "out": "tests/conformance/image_buffer.out",
+    "src": "tests/conformance/image_buffer.zan"
+  },
+  "image_codecs_progressive_webp": {
+    "arc": true,
+    "out": "tests/conformance/image_codecs_progressive_webp.out",
+    "src": "tests/conformance/image_codecs_progressive_webp.zan"
+  },
+  "image_pipeline": {
+    "arc": true,
+    "out": "tests/conformance/image_pipeline.out",
+    "src": "tests/conformance/image_pipeline.zan"
+  },
+  "opt_wave20_hw_accel": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave20_hw_accel.out",
+    "src": "tests/conformance/opt_wave20_hw_accel.zan"
+  },
+  "printing_core": {
+    "arc": true,
+    "out": "tests/conformance/printing_core.out",
+    "src": "tests/conformance/printing_core.zan"
+  },
+  "win_printing_raw_backend": {
+    "arc": true,
+    "out": "tests/conformance/win_printing_raw_backend.out",
+    "src": "tests/conformance/win_printing_raw_backend.zan"
+  },
+  "win_printing_smoke": {
+    "arc": true,
+    "out": "tests/conformance/win_printing_smoke.out",
+    "src": "tests/conformance/win_printing_smoke.zan"
+  }
+}
