@@ -138,7 +138,7 @@ internal static class WebpContainer {
             if (end - start - 1 < n) {
                 return null;
             }
-            NativeMemory.Copy((nint)plane, (nint)data + (nint)(start + 1), n);
+            Buffer.BlockCopy(data, start + 1, plane, 0, n);
         } else {
             int w = width;
             int h = height;
@@ -278,7 +278,7 @@ internal static class WebpContainer {
                 anim.Frames.Add(new GifFrame(canvasImg, cur.Duration, cur.X, cur.Y, cur.DisposeToBackground ? 2 : 1));
 
                 // prev_frame_disposed = curr, then clear the frame rect if disposing.
-                NativeMemory.Copy((nint)prevDisposed, (nint)curr, n * 4);
+                for (int i = 0; i < n; i = i + 1) { prevDisposed[i] = curr[i]; }
                 if (cur.DisposeToBackground) {
                     for (int y = 0; y < cur.Height; y = y + 1) {
                         int row = (cur.Y + y) * canvasW + cur.X;
@@ -314,7 +314,7 @@ internal static class WebpContainer {
                 curr[i] = 0U;
             }
         } else {
-            NativeMemory.Copy((nint)curr, (nint)prevDisposed, n * 4);
+            for (int i = 0; i < n; i = i + 1) { curr[i] = prevDisposed[i]; }
         }
 
         // Decoded frame overwrites its rectangle.

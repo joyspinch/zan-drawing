@@ -14,9 +14,19 @@ internal static class JpegColor {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
     }
 
-    // Writes output row y of one component, upsampled to full width, into row[0..w).
-    private static void UpsampleRow(JpegComponent comp, int y, int w, int maxH, int maxV, nint row, nint acc) {
-        nint plane = (nint)comp.Plane;
+    private static void WriteYcc(byte[] dst, int di, int yv, int cb, int cr) {
+        int r = yv + ((91881 * cr + 32768) >> 16);
+        int g = yv + ((-22554 * cb - 46802 * cr + 32768) >> 16);
+        int b = yv + ((116130 * cb + 32768) >> 16);
+        dst[di] = (byte)JpegColor.Clamp(r);
+        dst[di + 1] = (byte)JpegColor.Clamp(g);
+        dst[di + 2] = (byte)JpegColor.Clamp(b);
+        dst[di + 3] = (byte)255;
+    }
+
+    // Writes output row y of one component, upsampled to full width, into row[rowOff..rowOff+w).
+    private static void UpsampleRow(JpegComponent comp, int y, int w, int maxH, int maxV, byte[] row, int rowOff, int[] acc, int accOff) {
+        byte[] plane = comp.Plane;
         int stride = comp.PlaneWidth;
         int sw = comp.SampleWidth;
         int sh = comp.SampleHeight;
@@ -24,16 +34,16 @@ internal static class JpegColor {
         int v = comp.V;
 
         if (h == maxH && v == maxV) {
-            NativeMemory.Copy(row, plane + (nint)(y * stride), w);
+            Buffer.BlockCopy(plane, y * stride, row, rowOff, w);
             return;
         }
 
         if (h * 2 == maxH && v == maxV) {
-            nint src = plane + (nint)(y * stride);
+            int srcOff = y * stride;
             for (int x = 0; x < w; x = x + 1) {
                 int cx = x >> 1;
                 int nx = (x & 1) == 0 ? (cx > 0 ? cx - 1 : 0) : (cx + 1 < sw ? cx + 1 : sw - 1);
-                NativeMemory.At<byte>(row, (long)x) = (byte)((3 * (NativeMemory.At<byte>(src, (long)cx) & 255) + (NativeMemory.At<byte>(src, (long)nx) & 255) + 2) >> 2);
+                row[rowOff + x] = (byte)((3 * (plane[srcOff + cx] & 255) + (plane[srcOff + nx] & 255) + 2) >> 2);
             }
             return;
         }
@@ -41,20 +51,20 @@ internal static class JpegColor {
         if (h == maxH && v * 2 == maxV) {
             int cy = y >> 1;
             int ny = (y & 1) == 0 ? (cy > 0 ? cy - 1 : 0) : (cy + 1 < sh ? cy + 1 : sh - 1);
-            nint r0 = plane + (nint)(cy * stride);
-            nint r1 = plane + (nint)(ny * stride);
+            int r0 = cy * stride;
+            int r1 = ny * stride;
             for (int x = 0; x < w; x = x + 1) {
-                NativeMemory.At<byte>(row, (long)x) = (byte)((3 * (NativeMemory.At<byte>(r0, (long)x) & 255) + (NativeMemory.At<byte>(r1, (long)x) & 255) + 2) >> 2);
+                row[rowOff + x] = (byte)((3 * (plane[r0 + x] & 255) + (plane[r1 + x] & 255) + 2) >> 2);
             }
             return;
         }
 
         if (h * 2 == maxH && v * 2 == maxV) {
-            int cw = JpegColor.FillAcc2x2(comp, y, w, acc);
+            JpegColor.FillAcc2x2(comp, y, w, acc, accOff);
             for (int x = 0; x < w; x = x + 1) {
                 int cx = x >> 1;
                 int nx = (x & 1) == 0 ? (cx > 0 ? cx - 1 : 0) : (cx + 1 < sw ? cx + 1 : sw - 1);
-                NativeMemory.At<byte>(row, (long)x) = (byte)((3 * NativeMemory.At<int>(acc, (long)cx) + NativeMemory.At<int>(acc, (long)nx) + 8) >> 4);
+                row[rowOff + x] = (byte)((3 * acc[accOff + cx] + acc[accOff + nx] + 8) >> 4);
             }
             return;
         }
@@ -62,47 +72,41 @@ internal static class JpegColor {
         // General arbitrary H/V sampling factors 1..4: nearest sample.
         int sy = (y * v) / maxV;
         if (sy >= sh) { sy = sh - 1; }
-        nint src2 = plane + (nint)(sy * stride);
+        int src2 = sy * stride;
         for (int x = 0; x < w; x = x + 1) {
             int sx = (x * h) / maxH;
             if (sx >= sw) { sx = sw - 1; }
-            NativeMemory.At<byte>(row, (long)x) = NativeMemory.At<byte>(src2, (long)sx);
+            row[rowOff + x] = plane[src2 + sx];
         }
     }
 
     // Vertical 3:1 pass of the 2x2 fancy filter for output row y, once per
-    // chroma column: acc[cx] = 3 * near + far. Returns the column count filled.
-    private static int FillAcc2x2(JpegComponent comp, int y, int w, nint acc) {
-        nint plane = (nint)comp.Plane;
+    // chroma column: acc[accOff + cx] = 3 * near + far. Returns the column count filled.
+    private static int FillAcc2x2(JpegComponent comp, int y, int w, int[] acc, int accOff) {
+        byte[] plane = comp.Plane;
         int stride = comp.PlaneWidth;
         int sw = comp.SampleWidth;
         int sh = comp.SampleHeight;
         int cy = y >> 1;
         int ny = (y & 1) == 0 ? (cy > 0 ? cy - 1 : 0) : (cy + 1 < sh ? cy + 1 : sh - 1);
-        nint r0 = plane + (nint)(cy * stride);
-        nint r1 = plane + (nint)(ny * stride);
+        int r0 = cy * stride;
+        int r1 = ny * stride;
         int cw = ((w + 1) >> 1) + 1;
         if (cw > sw) {
             cw = sw;
         }
         for (int cx = 0; cx < cw; cx = cx + 1) {
-            NativeMemory.At<int>(acc, (long)cx) = 3 * (NativeMemory.At<byte>(r0, (long)cx) & 255) + (NativeMemory.At<byte>(r1, (long)cx) & 255);
+            acc[accOff + cx] = 3 * (plane[r0 + cx] & 255) + (plane[r1 + cx] & 255);
         }
         return cw;
     }
 
-    private static int PackYcc(int yv, int cb, int cr) {
-        int r = yv + ((91881 * cr + 32768) >> 16);
-        int g = yv + ((-22554 * cb - 46802 * cr + 32768) >> 16);
-        int b = yv + ((116130 * cb + 32768) >> 16);
-        return JpegColor.Clamp(r) | (JpegColor.Clamp(g) << 8) | (JpegColor.Clamp(b) << 16) | -16777216;
-    }
-
     // Fused 4:2:0 row: luma at full resolution, both chroma planes 2x2 fancy-upsampled.
-    private static void RowYcc420(JpegComponent c0, JpegComponent c1, JpegComponent c2, int y, int w, nint accB, nint accR, nint dst) {
-        JpegColor.FillAcc2x2(c1, y, w, accB);
-        JpegColor.FillAcc2x2(c2, y, w, accR);
-        nint yRow = (nint)c0.Plane + (nint)(y * c0.PlaneWidth);
+    private static void RowYcc420(JpegComponent c0, JpegComponent c1, JpegComponent c2, int y, int w, int[] acc, int accBOff, int accROff, byte[] dst, int dstOff) {
+        JpegColor.FillAcc2x2(c1, y, w, acc, accBOff);
+        JpegColor.FillAcc2x2(c2, y, w, acc, accROff);
+        byte[] yPlane = c0.Plane;
+        int yOff = y * c0.PlaneWidth;
         int sw = c1.SampleWidth;
         int last = sw - 1;
         // Output pixels 2cx and 2cx+1 share chroma column cx: the even one blends
@@ -111,27 +115,27 @@ internal static class JpegColor {
         for (int cx = 0; cx < pairs; cx = cx + 1) {
             int pv = cx > 0 ? cx - 1 : 0;
             int nv = cx + 1 < sw ? cx + 1 : last;
-            int b3 = 3 * NativeMemory.At<int>(accB, (long)cx) + 8;
-            int r3 = 3 * NativeMemory.At<int>(accR, (long)cx) + 8;
-            int cbE = ((b3 + NativeMemory.At<int>(accB, (long)pv)) >> 4) - 128;
-            int crE = ((r3 + NativeMemory.At<int>(accR, (long)pv)) >> 4) - 128;
-            int cbO = ((b3 + NativeMemory.At<int>(accB, (long)nv)) >> 4) - 128;
-            int crO = ((r3 + NativeMemory.At<int>(accR, (long)nv)) >> 4) - 128;
+            int b3 = 3 * acc[accBOff + cx] + 8;
+            int r3 = 3 * acc[accROff + cx] + 8;
+            int cbE = ((b3 + acc[accBOff + pv]) >> 4) - 128;
+            int crE = ((r3 + acc[accROff + pv]) >> 4) - 128;
+            int cbO = ((b3 + acc[accBOff + nv]) >> 4) - 128;
+            int crO = ((r3 + acc[accROff + nv]) >> 4) - 128;
             int x = cx * 2;
-            NativeMemory.At<int>(dst, (long)x) = JpegColor.PackYcc(NativeMemory.At<byte>(yRow, (long)x) & 255, cbE, crE);
-            NativeMemory.At<int>(dst, (long)(x + 1)) = JpegColor.PackYcc(NativeMemory.At<byte>(yRow, (long)(x + 1)) & 255, cbO, crO);
+            JpegColor.WriteYcc(dst, dstOff + x * 4, yPlane[yOff + x] & 255, cbE, crE);
+            JpegColor.WriteYcc(dst, dstOff + (x + 1) * 4, yPlane[yOff + x + 1] & 255, cbO, crO);
         }
         if ((w & 1) != 0) {
             int x = w - 1;
             int cx = x >> 1;
             int pv = cx > 0 ? cx - 1 : 0;
-            int cb = ((3 * NativeMemory.At<int>(accB, (long)cx) + NativeMemory.At<int>(accB, (long)pv) + 8) >> 4) - 128;
-            int cr = ((3 * NativeMemory.At<int>(accR, (long)cx) + NativeMemory.At<int>(accR, (long)pv) + 8) >> 4) - 128;
-            NativeMemory.At<int>(dst, (long)x) = JpegColor.PackYcc(NativeMemory.At<byte>(yRow, (long)x) & 255, cb, cr);
+            int cb = ((3 * acc[accBOff + cx] + acc[accBOff + pv] + 8) >> 4) - 128;
+            int cr = ((3 * acc[accROff + cx] + acc[accROff + pv] + 8) >> 4) - 128;
+            JpegColor.WriteYcc(dst, dstOff + x * 4, yPlane[yOff + x] & 255, cb, cr);
         }
     }
 
-    private static void AssembleRows(JpegDecoderState st, nint dstBase, int y0, int y1) {
+    private static void AssembleRows(JpegDecoderState st, byte[] dst, int y0, int y1) {
         int w = st.Width;
         int maxH = st.MaxH;
         int maxV = st.MaxV;
@@ -139,13 +143,18 @@ internal static class JpegColor {
         JpegComponent comp0 = st.Components[0];
 
         if (nc == 1) {
-            nint p0 = (nint)comp0.Plane;
+            byte[] p0 = comp0.Plane;
             int s0 = comp0.PlaneWidth;
             for (int y = y0; y < y1; y = y + 1) {
-                nint src = p0 + (nint)(y * s0);
-                nint dst = dstBase + (nint)(y * w * 4);
+                int src = y * s0;
+                int rowDst = y * w * 4;
                 for (int x = 0; x < w; x = x + 1) {
-                    NativeMemory.At<int>(dst, (long)x) = (NativeMemory.At<byte>(src, (long)x) & 255) * 65793 | -16777216;
+                    byte g = p0[src + x];
+                    int di = rowDst + x * 4;
+                    dst[di] = g;
+                    dst[di + 1] = g;
+                    dst[di + 2] = g;
+                    dst[di + 3] = (byte)255;
                 }
             }
             return;
@@ -154,13 +163,14 @@ internal static class JpegColor {
         JpegComponent comp1 = st.Components[1];
         JpegComponent comp2 = st.Components[2];
         byte[] rows = new byte[w * 4];
-        int[] accArr = new int[((w >> 1) + 2) * 2];
-        nint row0 = (nint)rows;
-        nint row1 = row0 + (nint)w;
-        nint row2 = row1 + (nint)w;
-        nint row3 = row2 + (nint)w;
-        nint acc = (nint)accArr;
-        nint acc2 = acc + (nint)(((w >> 1) + 2) * 4);
+        int accStride = (w >> 1) + 2;
+        int[] accArr = new int[accStride * 2];
+        int row0 = 0;
+        int row1 = w;
+        int row2 = w * 2;
+        int row3 = w * 3;
+        int acc0 = 0;
+        int acc1 = accStride;
 
         if (nc == 3) {
             bool isRgb = st.AdobeTransform == 0 ||
@@ -168,25 +178,27 @@ internal static class JpegColor {
             bool fused420 = !isRgb && comp0.H == maxH && comp0.V == maxV && maxH == 2 && maxV == 2
                 && comp1.H == 1 && comp1.V == 1 && comp2.H == 1 && comp2.V == 1;
             for (int y = y0; y < y1; y = y + 1) {
-                nint dst = dstBase + (nint)(y * w * 4);
+                int rowDst = y * w * 4;
                 if (fused420) {
-                    JpegColor.RowYcc420(comp0, comp1, comp2, y, w, acc, acc2, dst);
+                    JpegColor.RowYcc420(comp0, comp1, comp2, y, w, accArr, acc0, acc1, dst, rowDst);
                     continue;
                 }
-                JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, row0, acc);
-                JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, row1, acc);
-                JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, row2, acc);
+                JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, rows, row0, accArr, acc0);
+                JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, rows, row1, accArr, acc0);
+                JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, rows, row2, accArr, acc0);
                 if (isRgb) {
                     for (int x = 0; x < w; x = x + 1) {
-                        NativeMemory.At<int>(dst, (long)x) = (NativeMemory.At<byte>(row0, (long)x) & 255)
-                            | ((NativeMemory.At<byte>(row1, (long)x) & 255) << 8)
-                            | ((NativeMemory.At<byte>(row2, (long)x) & 255) << 16) | -16777216;
+                        int di = rowDst + x * 4;
+                        dst[di] = rows[row0 + x];
+                        dst[di + 1] = rows[row1 + x];
+                        dst[di + 2] = rows[row2 + x];
+                        dst[di + 3] = (byte)255;
                     }
                     continue;
                 }
                 for (int x = 0; x < w; x = x + 1) {
-                    NativeMemory.At<int>(dst, (long)x) = JpegColor.PackYcc(NativeMemory.At<byte>(row0, (long)x) & 255,
-                        (NativeMemory.At<byte>(row1, (long)x) & 255) - 128, (NativeMemory.At<byte>(row2, (long)x) & 255) - 128);
+                    JpegColor.WriteYcc(dst, rowDst + x * 4, rows[row0 + x] & 255,
+                        (rows[row1 + x] & 255) - 128, (rows[row2 + x] & 255) - 128);
                 }
             }
             return;
@@ -196,16 +208,16 @@ internal static class JpegColor {
         JpegComponent comp3 = st.Components[3];
         bool isYcck = st.AdobeTransform == 2;
         for (int y = y0; y < y1; y = y + 1) {
-            nint dst = dstBase + (nint)(y * w * 4);
-            JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, row0, acc);
-            JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, row1, acc);
-            JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, row2, acc);
-            JpegColor.UpsampleRow(comp3, y, w, maxH, maxV, row3, acc);
+            int rowDst = y * w * 4;
+            JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, rows, row0, accArr, acc0);
+            JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, rows, row1, accArr, acc0);
+            JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, rows, row2, accArr, acc0);
+            JpegColor.UpsampleRow(comp3, y, w, maxH, maxV, rows, row3, accArr, acc0);
             for (int x = 0; x < w; x = x + 1) {
-                int c0 = NativeMemory.At<byte>(row0, (long)x) & 255;
-                int c1 = NativeMemory.At<byte>(row1, (long)x) & 255;
-                int c2 = NativeMemory.At<byte>(row2, (long)x) & 255;
-                int k = NativeMemory.At<byte>(row3, (long)x) & 255;
+                int c0 = rows[row0 + x] & 255;
+                int c1 = rows[row1 + x] & 255;
+                int c2 = rows[row2 + x] & 255;
+                int k = rows[row3 + x] & 255;
                 int cr0 = c0;
                 int cg0 = c1;
                 int cb0 = c2;
@@ -217,9 +229,11 @@ internal static class JpegColor {
                     cg0 = 255 - JpegColor.Clamp(c0 + ((-22554 * cb - 46802 * cr + 32768) >> 16));
                     cb0 = 255 - JpegColor.Clamp(c0 + ((116130 * cb + 32768) >> 16));
                 }
-                NativeMemory.At<int>(dst, (long)x) = JpegColor.Clamp((cr0 * k + 127) / 255)
-                    | (JpegColor.Clamp((cg0 * k + 127) / 255) << 8)
-                    | (JpegColor.Clamp((cb0 * k + 127) / 255) << 16) | -16777216;
+                int di = rowDst + x * 4;
+                dst[di] = (byte)JpegColor.Clamp((cr0 * k + 127) / 255);
+                dst[di + 1] = (byte)JpegColor.Clamp((cg0 * k + 127) / 255);
+                dst[di + 2] = (byte)JpegColor.Clamp((cb0 * k + 127) / 255);
+                dst[di + 3] = (byte)255;
             }
         }
     }
@@ -232,7 +246,7 @@ internal static class JpegColor {
         if (!img.IsValid()) {
             return null;
         }
-        nint dst = (nint)img.Pixels;
+        byte[] dst = img.Pixels;
         Parallel.ForRange(0, st.Height, (int y0, int y1) => {
             JpegColor.AssembleRows(st, dst, y0, y1);
         });

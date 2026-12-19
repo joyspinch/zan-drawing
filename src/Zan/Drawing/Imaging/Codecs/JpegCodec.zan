@@ -24,9 +24,6 @@ internal class JpegHuffTable {
     // Symbols[256], all ints.
     public const int PackedSize = 1333;
     public int[] Packed;
-    public nint FastPtr;
-    public nint AcFastPtr;
-    public nint PackedPtr;
     public int[] FirstCode;  // indexed 1..16
     public int[] MaxCode;    // indexed 1..16 (-1 if count == 0)
     public int[] FirstIndex; // indexed 1..16
@@ -38,9 +35,6 @@ internal class JpegHuffTable {
         this.Fast = new int[JpegHuffTable.FastSize];
         this.AcFast = new int[JpegHuffTable.FastSize];
         this.Packed = new int[JpegHuffTable.PackedSize];
-        this.FastPtr = (nint)this.Packed;
-        this.AcFastPtr = (nint)this.Packed + (nint)2048;
-        this.PackedPtr = (nint)this.Packed;
         this.FirstCode = new int[17];
         this.MaxCode = new int[17];
         this.FirstIndex = new int[17];
@@ -132,22 +126,22 @@ internal class JpegHuffTable {
     // Codes longer than FastBits: canonical search; code16 holds the next 16
     // stream bits. Returns (len << 8) | sym, or -1 for an invalid code.
     public int DecodeSlow(int code16) {
-        return JpegHuffTable.DecodeSlowPacked(this.PackedPtr, code16);
+        return JpegHuffTable.DecodeSlowPacked(this.Packed, code16);
     }
 
-    public static int DecodeSlowPacked(nint pk, int code16) {
+    public static int DecodeSlowPacked(int[] pk, int code16) {
         for (int len = JpegHuffTable.FastBits + 1; len <= 16; len = len + 1) {
-            int maxC = NativeMemory.At<int>(pk, (long)(1024 + len));
+            int maxC = pk[1024 + len];
             if (maxC < 0) {
                 continue;
             }
             int bits = code16 >> (16 - len);
             if (bits <= maxC) {
-                int idx = NativeMemory.At<int>(pk, (long)(1041 + len)) + (bits - NativeMemory.At<int>(pk, (long)(1058 + len)));
-                if (idx < 0 || idx >= NativeMemory.At<int>(pk, 1075L)) {
+                int idx = pk[1041 + len] + (bits - pk[1058 + len]);
+                if (idx < 0 || idx >= pk[1075]) {
                     return -1;
                 }
-                return (len << 8) | NativeMemory.At<int>(pk, (long)(1076 + idx));
+                return (len << 8) | pk[1076 + idx];
             }
         }
         return -1;
@@ -196,11 +190,8 @@ internal class JpegBitReader {
     public bool HitMarker;
     public int Marker;
 
-    public nint DataPtr;
-
     public JpegBitReader(byte[] data, int start, int end) {
         this.Data = data;
-        this.DataPtr = (nint)data;
         this.Pos = start;
         this.End = end;
         this.BitBuf = 0UL;
@@ -259,7 +250,7 @@ internal class JpegBitReader {
             this.FillBits(16);
         }
         int peek = (int)((this.BitBuf >> (this.BitCount - JpegHuffTable.FastBits)) & 511UL);
-        int entry = NativeMemory.At<int>(table.FastPtr, (long)peek);
+        int entry = table.Packed[peek];
         if (entry == 0) {
             entry = table.DecodeSlow((int)((this.BitBuf >> (this.BitCount - 16)) & 65535UL));
             if (entry < 0) {
@@ -695,14 +686,12 @@ internal class JpegDecoderState {
         if (ns == 1) {
             // Non-interleaved scan (single component): row-major 8x8 blocks
             JpegComponent comp = this.Components[scanCompIdx[0]];
-            nint dcTab = this.DcTables[comp.DcTableId].PackedPtr;
-            nint acTab = this.AcTables[comp.AcTableId].PackedPtr;
-            nint qt = (nint)this.QuantTables + (nint)(comp.QuantId * 256);
-            nint zz = (nint)this.Zigzag;
-            nint blkP = (nint)blk;
-            nint tmpP = (nint)tmp;
-            nint predP = (nint)preds;
-            nint plane = (nint)comp.Plane;
+            int[] dcTab = this.DcTables[comp.DcTableId].Packed;
+            int[] acTab = this.AcTables[comp.AcTableId].Packed;
+            int[] qt = this.QuantTables;
+            int qtOff = comp.QuantId * 64;
+            int[] zz = this.Zigzag;
+            byte[] plane = comp.Plane;
             int stride = comp.PlaneWidth;
             int blockCols = (comp.SampleWidth + 7) / 8;
             int blockRows = (comp.SampleHeight + 7) / 8;
@@ -711,13 +700,13 @@ internal class JpegDecoderState {
             int sinceRst = 0;
 
             for (int by = 0; by < blockRows; by = by + 1) {
-                nint rowP = plane + (nint)(by * 8 * stride);
+                int rowOff = by * 8 * stride;
                 for (int bx = 0; bx < blockCols; bx = bx + 1) {
-                    int kind = JpegBaseline.DecodeBlock(reader, dcTab, acTab, predP, qt, zz, blkP);
+                    int kind = JpegBaseline.DecodeBlock(reader, dcTab, acTab, preds, 0, qt, qtOff, zz, blk);
                     if (kind < 0) {
                         return false;
                     }
-                    JpegBaseline.Idct(blkP, tmpP, rowP + (nint)(bx * 8), stride, kind);
+                    JpegBaseline.Idct(blk, tmp, plane, rowOff + bx * 8, stride, kind);
                     doneBlocks = doneBlocks + 1;
                     if (rstInterval > 0) {
                         sinceRst = sinceRst + 1;
@@ -734,8 +723,7 @@ internal class JpegDecoderState {
         } else {
             // Interleaved scan: MCU grid, one restart interval (or the whole scan) at a time.
             int totalMcus = this.McuCols * this.McuRows;
-            long[] plan = JpegBaseline.BuildPlan(this, scanCompIdx, ns);
-            nint zzP = (nint)this.Zigzag;
+            int[] zz = this.Zigzag;
             int step = rstInterval > 0 ? rstInterval : totalMcus;
             for (int m0 = 0; m0 < totalMcus; m0 = m0 + step) {
                 if (m0 > 0) {
@@ -751,7 +739,7 @@ internal class JpegDecoderState {
                 if (m1 > totalMcus) {
                     m1 = totalMcus;
                 }
-                if (!JpegBaseline.DecodeMcus(reader, plan, ns, this.McuCols, zzP, m0, m1, preds, blk, tmp)) {
+                if (!JpegBaseline.DecodeMcus(reader, this, scanCompIdx, ns, this.McuCols, zz, m0, m1, preds, blk, tmp)) {
                     return false;
                 }
             }

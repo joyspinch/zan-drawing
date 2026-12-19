@@ -167,7 +167,7 @@ public static class ImageDecoder {
             return null;
         }
         byte[] png = new byte[(int)bestLen];
-        NativeMemory.Copy((nint)png, (nint)data + (nint)offI, (int)bestLen);
+        Buffer.BlockCopy(data, offI, png, 0, (int)bestLen);
         return png;
     }
 

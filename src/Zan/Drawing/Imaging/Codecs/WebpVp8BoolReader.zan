@@ -49,14 +49,14 @@ internal class WebpVp8BoolReader {
         return t;
     }
 
-    public nint SaveState() {
+    public long[] SaveState() {
         long[] st = this.State;
         st[0] = (long)this.Value;
         st[1] = (long)this.Bits;
         st[2] = (long)this.Range;
         st[3] = (long)this.Pos;
         st[4] = this.Eof ? 1L : 0L;
-        return (nint)st;
+        return st;
     }
 
     public void LoadState() {
@@ -72,14 +72,13 @@ internal class WebpVp8BoolReader {
         int p = this.Pos;
         if (p + 8 <= this.End) {
             byte[] d = this.Data;
-            nint dPtr = (nint)d;
-            ulong bits = ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p)) & 255) << 48)
-                | ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 1)) & 255) << 40)
-                | ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 2)) & 255) << 32)
-                | ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 3)) & 255) << 24)
-                | ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 4)) & 255) << 16)
-                | ((ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 5)) & 255) << 8)
-                | (ulong)(NativeMemory.At<byte>(dPtr, (long)(p + 6)) & 255);
+            ulong bits = ((ulong)(d[p] & 255) << 48)
+                | ((ulong)(d[p + 1] & 255) << 40)
+                | ((ulong)(d[p + 2] & 255) << 32)
+                | ((ulong)(d[p + 3] & 255) << 24)
+                | ((ulong)(d[p + 4] & 255) << 16)
+                | ((ulong)(d[p + 5] & 255) << 8)
+                | (ulong)(d[p + 6] & 255);
             this.Pos = p + 7;
             this.Value = bits | (this.Value << 56);
             this.Bits = this.Bits + 56;
