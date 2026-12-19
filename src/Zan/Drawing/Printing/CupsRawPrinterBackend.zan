@@ -15,20 +15,25 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
     public string spoolPath;
     public bool failed;
 
-    // 记住打印机名；系统里有 lp 命令才算打开成功。
+    // 记住打印机名；仅桌面 POSIX 且系统里有 lp 命令才算打开成功。
     public bool Open(string printerName) {
-        this.printer = printerName;
+        this.printer = printerName != null ? printerName : "";
         this.spoolPath = "";
         this.failed = false;
+        #if MACOS || (LINUX && !ANDROID && !OHOS)
         // 没有 lp 就谈不上打印，直接失败而不是假装成功。
         List<string> args = new List<string>();
         args.Add("-c");
         args.Add("command -v lp >/dev/null 2>&1");
         return Process.CaptureSafe("/bin/sh", args).exitCode == 0;
+        #else
+        return false;
+        #endif
     }
 
     // 创建按 PID 和 GUID 命名的临时 spool 文件（防止多线程打印并发冲突与符号链接攻击）；创建失败返回 false。
     public bool StartDoc(string documentName) {
+        #if MACOS || (LINUX && !ANDROID && !OHOS)
         this.spoolPath = Path.Combine(Path.GetTempPath(), "zan_raw_"
             + Convert.ToString(ProcessHost.Pid()) + "_"
             + Guid.New() + ".prn");
@@ -38,8 +43,11 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
             this.spoolPath = "";
             return false;
         }
-        this.document = documentName;
+        this.document = documentName != null ? documentName : "";
         return true;
+        #else
+        return false;
+        #endif
     }
 
     // spool 文件就绪即成功（CUPS 无逐页提交的概念）。
@@ -47,7 +55,7 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
 
     // 追加到 spool 文件，返回写入字节数；失败返回 -1 并标记文档失败。
     public int Write(byte[] data) {
-        if (this.spoolPath == "") { return 0 - 1; }
+        if (this.spoolPath == "" || data == null) { return 0 - 1; }
         try {
             File.AppendAllBytes(this.spoolPath, data);
         } catch (IOException e) {
@@ -62,6 +70,7 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
 
     // 用 `lp -d <printer> -t <doc> -o raw` 提交整份 spool 文件。
     public bool EndDoc() {
+        #if MACOS || (LINUX && !ANDROID && !OHOS)
         if (this.spoolPath == "" || this.failed) { return false; }
         List<string> args = new List<string>();
         args.Add("-d");
@@ -73,6 +82,9 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
         args.Add("--");
         args.Add(this.spoolPath);
         return Process.CaptureSafe("lp", args).exitCode == 0;
+        #else
+        return false;
+        #endif
     }
 
     // 标记文档失败：EndDoc 将拒绝提交。
@@ -81,7 +93,7 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
     // 删除 spool 临时文件。
     public bool Close() {
         if (this.spoolPath != "") {
-            File.Delete(this.spoolPath);
+            try { File.Delete(this.spoolPath); } catch (Exception ex) {}
             this.spoolPath = "";
         }
         return true;
@@ -89,6 +101,7 @@ public class CupsRawPrinterBackend : IRawPrinterBackend {
 
     // 单引号包裹 shell 参数，内部单引号按 POSIX 方式（'\''）转义。
     public static string Quote(string s) {
+        if (s == null) { return "''"; }
         return "'" + s.Replace("'", "'\\''") + "'";
     }
 }
