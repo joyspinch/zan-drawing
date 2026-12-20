@@ -30,7 +30,8 @@ class OptWave20HwAccelTest {
             int n = lens[li];
             byte[] src = new byte[n > 0 ? n : 1];
             for (int i = 0; i < n; i = i + 1) { src[i] = (byte)((i * 73 + li * 17 + 5) & 255); }
-            string enc = NativeMemory.Base64Encode((nint)src, (long)n);
+            string? enc = NativeMemory.Base64Encode((nint)src, (long)n);
+            if (enc == null) { Console.WriteLine("b64 enc null " + Convert.ToString(n)); return false; }
             long dlen = NativeMemory.Base64Decode((nint)dec, (nint)enc, (long)enc.Length);
             if (dlen != (long)n) { Console.WriteLine("b64 len fail " + Convert.ToString(n)); return false; }
             for (int i = 0; i < n; i = i + 1) {
