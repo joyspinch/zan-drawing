@@ -31,3 +31,5 @@ public class ImageBatchOptions {
     public int Concurrency = 1;
     public ImageBatchProgressCallback OnProgress = null;
 }
+
+public delegate void ImageBatchProgressCallback(int completed, int total, string inputPath, bool succeeded);

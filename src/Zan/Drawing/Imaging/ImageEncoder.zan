@@ -945,3 +945,20 @@ internal class ImageEncoder {
         return null;
     }
 }
+
+internal class BitWriter {
+    public EncBuf Out;
+    public uint Acc;
+    public int Count;
+
+    public BitWriter(EncBuf buf) {
+        this.Out = buf;
+        this.Acc = 0u;
+        this.Count = 0;
+    }
+}
+
+internal class JpgHuffTable {
+    public int[] Code;
+    public int[] Size;
+}

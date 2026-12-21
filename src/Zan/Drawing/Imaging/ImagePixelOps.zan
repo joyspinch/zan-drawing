@@ -865,3 +865,10 @@ internal class ImagePixelOps {
         return true;
     }
 }
+
+internal class ResampleTable {
+    public int[] Starts;
+    public int[] Counts;
+    public int[] Offsets;
+    public short[] Weights;
+}
