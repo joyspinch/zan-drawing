@@ -41,23 +41,22 @@ internal class PngByteWriter {
             return false;
         }
         byte[] grown = new byte[(int)newCap];
-        byte[] old = this.Data;
-        int n = this.Length;
-        for (int i = 0; i < n; i = i + 1) {
-            grown[i] = old[i];
+        if (this.Length > 0) {
+            Buffer.BlockCopy(this.Data, 0, grown, 0, this.Length);
         }
         this.Data = grown;
         return true;
     }
 
     public bool WriteByte(byte b) {
-        if (this.Length >= this.Data.Length) {
+        int len = this.Length;
+        if (len >= this.Data.Length) {
             if (!this.EnsureCapacity(1)) {
                 return false;
             }
         }
-        this.Data[this.Length] = b;
-        this.Length = this.Length + 1;
+        this.Data[len] = b;
+        this.Length = len + 1;
         return true;
     }
 
@@ -68,12 +67,8 @@ internal class PngByteWriter {
         if (!this.EnsureCapacity(count)) {
             return false;
         }
-        byte[] dst = this.Data;
-        int pos = this.Length;
-        for (int i = 0; i < count; i = i + 1) {
-            dst[pos + i] = src[offset + i];
-        }
-        this.Length = pos + count;
+        Buffer.BlockCopy(src, offset, this.Data, this.Length, count);
+        this.Length = this.Length + count;
         return true;
     }
 
@@ -92,11 +87,10 @@ internal class PngByteWriter {
     }
 
     public byte[] ToArray() {
-        byte[] result = new byte[this.Length];
-        byte[] src = this.Data;
         int n = this.Length;
-        for (int i = 0; i < n; i = i + 1) {
-            result[i] = src[i];
+        byte[] result = new byte[n];
+        if (n > 0) {
+            Buffer.BlockCopy(this.Data, 0, result, 0, n);
         }
         return result;
     }
@@ -118,33 +112,60 @@ internal class PngBitReader {
     }
 
     public bool FillBits(int need) {
-        while (this.BitCnt < need) {
-            if (this.Pos >= this.End) {
+        int bc = this.BitCnt;
+        if (bc >= need) {
+            return true;
+        }
+        byte[] s = this.Src;
+        int pos = this.Pos;
+        int end = this.End;
+        ulong bb = this.BitBuf;
+        while (bc < need) {
+            if (pos >= end) {
+                this.Pos = pos;
+                this.BitBuf = bb;
+                this.BitCnt = bc;
                 return false;
             }
-            ulong b = (ulong)(this.Src[this.Pos] & 255);
-            this.Pos = this.Pos + 1;
-            this.BitBuf = this.BitBuf | (b << this.BitCnt);
-            this.BitCnt = this.BitCnt + 8;
+            ulong b = (ulong)(s[pos] & 255);
+            pos = pos + 1;
+            bb = bb | (b << bc);
+            bc = bc + 8;
         }
+        this.Pos = pos;
+        this.BitBuf = bb;
+        this.BitCnt = bc;
         return true;
     }
 
     public void FillBitsRelaxed(int want) {
-        while (this.BitCnt < want && this.Pos < this.End) {
-            ulong b = (ulong)(this.Src[this.Pos] & 255);
-            this.Pos = this.Pos + 1;
-            this.BitBuf = this.BitBuf | (b << this.BitCnt);
-            this.BitCnt = this.BitCnt + 8;
+        int bc = this.BitCnt;
+        int pos = this.Pos;
+        int end = this.End;
+        if (bc >= want || pos >= end) {
+            return;
         }
+        byte[] s = this.Src;
+        ulong bb = this.BitBuf;
+        while (bc <= 56 && pos < end) {
+            ulong b = (ulong)(s[pos] & 255);
+            pos = pos + 1;
+            bb = bb | (b << bc);
+            bc = bc + 8;
+        }
+        this.Pos = pos;
+        this.BitBuf = bb;
+        this.BitCnt = bc;
     }
 
     public int ReadBits(int count) {
         if (count == 0) {
             return 0;
         }
-        if (!this.FillBits(count)) {
-            return -1;
+        if (this.BitCnt < count) {
+            if (!this.FillBits(count)) {
+                return -1;
+            }
         }
         ulong mask = (1UL << count) - 1UL;
         int val = (int)(this.BitBuf & mask);
@@ -175,16 +196,29 @@ internal class PngBitWriter {
         this.BitCnt = 0;
     }
 
-    public bool WriteBits(uint value, int count) {
-        this.BitBuf = this.BitBuf | (((ulong)value) << this.BitCnt);
-        this.BitCnt = this.BitCnt + count;
-        while (this.BitCnt >= 8) {
-            if (!this.Output.WriteByte((byte)(this.BitBuf & 255UL))) {
-                return false;
+    public bool WriteBits(ulong value, int count) {
+        ulong bb = this.BitBuf | (value << this.BitCnt);
+        int bc = this.BitCnt + count;
+        if (bc >= 8) {
+            PngByteWriter outW = this.Output;
+            int needBytes = bc >> 3;
+            if (outW.Length + needBytes > outW.Data.Length) {
+                if (!outW.EnsureCapacity(needBytes)) {
+                    return false;
+                }
             }
-            this.BitBuf = this.BitBuf >> 8;
-            this.BitCnt = this.BitCnt - 8;
+            byte[] dst = outW.Data;
+            int p = outW.Length;
+            while (bc >= 8) {
+                dst[p] = (byte)(bb & 255UL);
+                p = p + 1;
+                bb = bb >> 8;
+                bc = bc - 8;
+            }
+            outW.Length = p;
         }
+        this.BitBuf = bb;
+        this.BitCnt = bc;
         return true;
     }
 
@@ -295,9 +329,11 @@ internal class PngHuffTable {
     }
 
     public int Decode(PngBitReader br) {
-        br.FillBitsRelaxed(15);
-        if (br.BitCnt == 0) {
-            return -1;
+        if (br.BitCnt < 15) {
+            br.FillBitsRelaxed(15);
+            if (br.BitCnt == 0) {
+                return -1;
+            }
         }
         int peek = (int)(br.BitBuf & (ulong)PngHuffTable.FastMask);
         int entry = this.Fast[peek];
@@ -359,6 +395,35 @@ public class PngCodec {
     private const uint ChunkIdat = 0x49444154U;
     private const uint ChunkIend = 0x49454E44U;
 
+    private static uint[] s_crcTable = PngCodec.MakeCrcTable();
+    private static int[] s_lenBase = new int[] {
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    };
+    private static int[] s_lenExtra = new int[] {
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+    };
+    private static int[] s_distBase = new int[] {
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+    };
+    private static int[] s_distExtra = new int[] {
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+    };
+    private static int[] s_clOrder = new int[] {
+        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
+    };
+    private static uint[] s_fixedLitCode = PngCodec.MakeFixedLitCodes();
+    private static int[] s_fixedLitLen = PngCodec.MakeFixedLitLens();
+    private static uint[] s_fixedDistCode = PngCodec.MakeFixedDistCodes();
+    private static int[] s_lenSym = PngCodec.MakeLenSymTable();
+    private static int[] s_distSymLo = PngCodec.MakeDistSymLoTable();
+    private static int[] s_distSymHi = PngCodec.MakeDistSymHiTable();
+    private static PngHuffTable s_fixedLitHuff = PngCodec.MakeFixedLitHuff();
+    private static PngHuffTable s_fixedDistHuff = PngCodec.MakeFixedDistHuff();
+
     private static uint[] MakeCrcTable() {
         uint[] tbl = new uint[256];
         for (uint n = 0U; n < 256U; n = n + 1U) {
@@ -375,14 +440,108 @@ public class PngCodec {
         return tbl;
     }
 
-    private static uint ComputeCrc32(uint[] tbl, byte[] data, int offset, int length) {
-        uint c = 0xFFFFFFFFU;
-        int end = offset + length;
-        for (int i = offset; i < end; i = i + 1) {
-            uint idx = (c ^ (uint)(data[i] & 255)) & 255U;
-            c = tbl[(int)idx] ^ (c >> 8);
+    private static uint[] MakeFixedLitCodes() {
+        uint[] codes = new uint[288];
+        for (int sym = 0; sym <= 143; sym = sym + 1) {
+            codes[sym] = PngHuffTable.BitReverse((uint)(48 + sym), 8);
         }
-        return c ^ 0xFFFFFFFFU;
+        for (int sym = 144; sym <= 255; sym = sym + 1) {
+            codes[sym] = PngHuffTable.BitReverse((uint)(400 + (sym - 144)), 9);
+        }
+        for (int sym = 256; sym <= 279; sym = sym + 1) {
+            codes[sym] = PngHuffTable.BitReverse((uint)(sym - 256), 7);
+        }
+        for (int sym = 280; sym <= 287; sym = sym + 1) {
+            codes[sym] = PngHuffTable.BitReverse((uint)(192 + (sym - 280)), 8);
+        }
+        return codes;
+    }
+
+    private static int[] MakeFixedLitLens() {
+        int[] lens = new int[288];
+        for (int sym = 0; sym <= 143; sym = sym + 1) { lens[sym] = 8; }
+        for (int sym = 144; sym <= 255; sym = sym + 1) { lens[sym] = 9; }
+        for (int sym = 256; sym <= 279; sym = sym + 1) { lens[sym] = 7; }
+        for (int sym = 280; sym <= 287; sym = sym + 1) { lens[sym] = 8; }
+        return lens;
+    }
+
+    private static uint[] MakeFixedDistCodes() {
+        uint[] codes = new uint[30];
+        for (int d = 0; d < 30; d = d + 1) {
+            codes[d] = PngHuffTable.BitReverse((uint)d, 5);
+        }
+        return codes;
+    }
+
+    private static int[] MakeLenSymTable() {
+        int[] tbl = new int[259];
+        for (int m = 3; m <= 258; m = m + 1) {
+            int lsym = 285;
+            for (int i = 0; i < 28; i = i + 1) {
+                if (m < PngCodec.s_lenBase[i + 1]) {
+                    lsym = 257 + i;
+                    break;
+                }
+            }
+            tbl[m] = lsym;
+        }
+        return tbl;
+    }
+
+    private static int[] MakeDistSymLoTable() {
+        int[] tbl = new int[256];
+        for (int d0 = 0; d0 < 256; d0 = d0 + 1) {
+            int dist = d0 + 1;
+            int dsym = 15;
+            for (int d = 0; d < 15; d = d + 1) {
+                if (dist < PngCodec.s_distBase[d + 1]) {
+                    dsym = d;
+                    break;
+                }
+            }
+            tbl[d0] = dsym;
+        }
+        return tbl;
+    }
+
+    private static int[] MakeDistSymHiTable() {
+        int[] tbl = new int[256];
+        for (int hi = 2; hi < 256; hi = hi + 1) {
+            int dist = (hi << 7) + 1;
+            int dsym = 29;
+            for (int d = 16; d <= 28; d = d + 1) {
+                if (dist < PngCodec.s_distBase[d + 1]) {
+                    dsym = d;
+                    break;
+                }
+            }
+            tbl[hi] = dsym;
+        }
+        return tbl;
+    }
+
+    private static PngHuffTable MakeFixedLitHuff() {
+        byte[] litLens = new byte[288];
+        for (int i = 0; i <= 143; i = i + 1) { litLens[i] = (byte)8; }
+        for (int i = 144; i <= 255; i = i + 1) { litLens[i] = (byte)9; }
+        for (int i = 256; i <= 279; i = i + 1) { litLens[i] = (byte)7; }
+        for (int i = 280; i <= 287; i = i + 1) { litLens[i] = (byte)8; }
+        PngHuffTable h = new PngHuffTable();
+        h.Build(litLens, 0, 288, false);
+        return h;
+    }
+
+    private static PngHuffTable MakeFixedDistHuff() {
+        byte[] distLens = new byte[32];
+        for (int i = 0; i < 32; i = i + 1) { distLens[i] = (byte)5; }
+        PngHuffTable h = new PngHuffTable();
+        h.Build(distLens, 0, 32, false);
+        return h;
+    }
+
+    private static uint ComputeCrc32(uint[] tbl, byte[] data, int offset, int length) {
+        return (uint)Buffer.Crc32(data, offset, length);
     }
 
     private static uint ComputeAdler32(byte[] data, int offset, int length) {
@@ -392,13 +551,23 @@ public class PngCodec {
         int rem = length;
         while (rem > 0) {
             int chunk = rem > 5552 ? 5552 : rem;
-            for (int i = 0; i < chunk; i = i + 1) {
-                s1 = s1 + (uint)(data[pos + i] & 255);
+            int end = pos + chunk;
+            int p = pos;
+            while (p + 4 <= end) {
+                s1 = s1 + (uint)(data[p] & 255); s2 = s2 + s1;
+                s1 = s1 + (uint)(data[p + 1] & 255); s2 = s2 + s1;
+                s1 = s1 + (uint)(data[p + 2] & 255); s2 = s2 + s1;
+                s1 = s1 + (uint)(data[p + 3] & 255); s2 = s2 + s1;
+                p = p + 4;
+            }
+            while (p < end) {
+                s1 = s1 + (uint)(data[p] & 255);
                 s2 = s2 + s1;
+                p = p + 1;
             }
             s1 = s1 % 65521U;
             s2 = s2 % 65521U;
-            pos = pos + chunk;
+            pos = end;
             rem = rem - chunk;
         }
         return (s2 << 16) | s1;
@@ -416,100 +585,6 @@ public class PngCodec {
         return ((data[offset] & 255) << 8) | (data[offset + 1] & 255);
     }
 
-    // ---- RFC 1951 Length / Distance / Code-Length Order tables ----
-
-    private static int LenBase(int sym) {
-        int i = sym - 257;
-        if (i < 8) { return 3 + i; }
-        if (i == 8) { return 11; }
-        if (i == 9) { return 13; }
-        if (i == 10) { return 15; }
-        if (i == 11) { return 17; }
-        if (i == 12) { return 19; }
-        if (i == 13) { return 23; }
-        if (i == 14) { return 27; }
-        if (i == 15) { return 31; }
-        if (i == 16) { return 35; }
-        if (i == 17) { return 43; }
-        if (i == 18) { return 51; }
-        if (i == 19) { return 59; }
-        if (i == 20) { return 67; }
-        if (i == 21) { return 83; }
-        if (i == 22) { return 99; }
-        if (i == 23) { return 115; }
-        if (i == 24) { return 131; }
-        if (i == 25) { return 163; }
-        if (i == 26) { return 195; }
-        if (i == 27) { return 227; }
-        return 258;
-    }
-
-    private static int LenExtra(int sym) {
-        int i = sym - 257;
-        if (i < 8 || i == 28) { return 0; }
-        return (i - 4) >> 2;
-    }
-
-    private static int DistBase(int sym) {
-        if (sym == 0) { return 1; }
-        if (sym == 1) { return 2; }
-        if (sym == 2) { return 3; }
-        if (sym == 3) { return 4; }
-        if (sym == 4) { return 5; }
-        if (sym == 5) { return 7; }
-        if (sym == 6) { return 9; }
-        if (sym == 7) { return 13; }
-        if (sym == 8) { return 17; }
-        if (sym == 9) { return 25; }
-        if (sym == 10) { return 33; }
-        if (sym == 11) { return 49; }
-        if (sym == 12) { return 65; }
-        if (sym == 13) { return 97; }
-        if (sym == 14) { return 129; }
-        if (sym == 15) { return 193; }
-        if (sym == 16) { return 257; }
-        if (sym == 17) { return 385; }
-        if (sym == 18) { return 513; }
-        if (sym == 19) { return 769; }
-        if (sym == 20) { return 1025; }
-        if (sym == 21) { return 1537; }
-        if (sym == 22) { return 2049; }
-        if (sym == 23) { return 3073; }
-        if (sym == 24) { return 4097; }
-        if (sym == 25) { return 6145; }
-        if (sym == 26) { return 8193; }
-        if (sym == 27) { return 12289; }
-        if (sym == 28) { return 16385; }
-        return 24577;
-    }
-
-    private static int DistExtra(int sym) {
-        if (sym < 4) { return 0; }
-        return (sym - 2) >> 1;
-    }
-
-    private static int ClOrder(int i) {
-        if (i == 0) { return 16; }
-        if (i == 1) { return 17; }
-        if (i == 2) { return 18; }
-        if (i == 3) { return 0; }
-        if (i == 4) { return 8; }
-        if (i == 5) { return 7; }
-        if (i == 6) { return 9; }
-        if (i == 7) { return 6; }
-        if (i == 8) { return 10; }
-        if (i == 9) { return 5; }
-        if (i == 10) { return 11; }
-        if (i == 11) { return 4; }
-        if (i == 12) { return 12; }
-        if (i == 13) { return 3; }
-        if (i == 14) { return 13; }
-        if (i == 15) { return 2; }
-        if (i == 16) { return 14; }
-        if (i == 17) { return 1; }
-        return 15;
-    }
-
     // ---- RFC 1950/1951 Zlib Inflate ----
 
     private static bool DecodeHuffmanBlock(
@@ -518,13 +593,37 @@ public class PngCodec {
         PngHuffTable distHuff,
         PngByteWriter dst
     ) {
+        int[] litFast = litHuff.Fast;
+        int[] distFast = distHuff.Fast;
+        int[] lenBase = PngCodec.s_lenBase;
+        int[] lenExtra = PngCodec.s_lenExtra;
+        int[] distBase = PngCodec.s_distBase;
+        int[] distExtra = PngCodec.s_distExtra;
+
         for (;;) {
-            int sym = litHuff.Decode(br);
+            int sym;
+            if (br.BitCnt >= 15) {
+                int entry = litFast[(int)(br.BitBuf & 511UL)];
+                int fl = entry & 15;
+                if (fl != 0) {
+                    br.BitBuf = br.BitBuf >> fl;
+                    br.BitCnt = br.BitCnt - fl;
+                    sym = entry >> 4;
+                } else {
+                    sym = litHuff.Decode(br);
+                }
+            } else {
+                sym = litHuff.Decode(br);
+            }
             if (sym < 0) {
                 return false;
             }
             if (sym < 256) {
-                if (!dst.WriteByte((byte)sym)) {
+                int curLen = dst.Length;
+                if (curLen < dst.Data.Length) {
+                    dst.Data[curLen] = (byte)sym;
+                    dst.Length = curLen + 1;
+                } else if (!dst.WriteByte((byte)sym)) {
                     return false;
                 }
                 continue;
@@ -536,34 +635,59 @@ public class PngCodec {
                 return false;
             }
 
-            int lex = PngCodec.LenExtra(sym);
+            int lIdx = sym - 257;
+            int lex = lenExtra[lIdx];
             int extra = lex > 0 ? br.ReadBits(lex) : 0;
             if (extra < 0) {
                 return false;
             }
-            int matchLen = PngCodec.LenBase(sym) + extra;
+            int matchLen = lenBase[lIdx] + extra;
 
-            int dsym = distHuff.Decode(br);
+            int dsym;
+            if (br.BitCnt >= 15) {
+                int dentry = distFast[(int)(br.BitBuf & 511UL)];
+                int dfl = dentry & 15;
+                if (dfl != 0) {
+                    br.BitBuf = br.BitBuf >> dfl;
+                    br.BitCnt = br.BitCnt - dfl;
+                    dsym = dentry >> 4;
+                } else {
+                    dsym = distHuff.Decode(br);
+                }
+            } else {
+                dsym = distHuff.Decode(br);
+            }
             if (dsym < 0 || dsym > 29) {
                 return false;
             }
-            int dex = PngCodec.DistExtra(dsym);
+            int dex = distExtra[dsym];
             int dextra = dex > 0 ? br.ReadBits(dex) : 0;
             if (dextra < 0) {
                 return false;
             }
-            int dist = PngCodec.DistBase(dsym) + dextra;
-            if (dist <= 0 || dist > dst.Length) {
+            int dist = distBase[dsym] + dextra;
+            int writePos = dst.Length;
+            if (dist <= 0 || dist > writePos) {
                 return false;
             }
-            if (!dst.EnsureCapacity(matchLen)) {
-                return false;
+            if (writePos + matchLen > dst.Data.Length) {
+                if (!dst.EnsureCapacity(matchLen)) {
+                    return false;
+                }
             }
             byte[] buf = dst.Data;
-            int writePos = dst.Length;
             int readPos = writePos - dist;
-            for (int k = 0; k < matchLen; k = k + 1) {
-                buf[writePos + k] = buf[readPos + k];
+            if (dist >= matchLen) {
+                Buffer.BlockCopy(buf, readPos, buf, writePos, matchLen);
+            } else if (dist == 1) {
+                byte rep = buf[readPos];
+                for (int k = 0; k < matchLen; k = k + 1) {
+                    buf[writePos + k] = rep;
+                }
+            } else {
+                for (int k = 0; k < matchLen; k = k + 1) {
+                    buf[writePos + k] = buf[readPos + k];
+                }
             }
             dst.Length = writePos + matchLen;
         }
@@ -593,26 +717,7 @@ public class PngCodec {
     }
 
     private static bool DecodeFixedBlock(PngBitReader br, PngByteWriter dst) {
-        byte[] litLens = new byte[288];
-        for (int i = 0; i <= 143; i = i + 1) { litLens[i] = (byte)8; }
-        for (int i = 144; i <= 255; i = i + 1) { litLens[i] = (byte)9; }
-        for (int i = 256; i <= 279; i = i + 1) { litLens[i] = (byte)7; }
-        for (int i = 280; i <= 287; i = i + 1) { litLens[i] = (byte)8; }
-
-        PngHuffTable litHuff = new PngHuffTable();
-        if (!litHuff.Build(litLens, 0, 288, false)) {
-            return false;
-        }
-
-        byte[] distLens = new byte[32];
-        for (int i = 0; i < 32; i = i + 1) { distLens[i] = (byte)5; }
-
-        PngHuffTable distHuff = new PngHuffTable();
-        if (!distHuff.Build(distLens, 0, 32, false)) {
-            return false;
-        }
-
-        return PngCodec.DecodeHuffmanBlock(br, litHuff, distHuff, dst);
+        return PngCodec.DecodeHuffmanBlock(br, PngCodec.s_fixedLitHuff, PngCodec.s_fixedDistHuff, dst);
     }
 
     private static bool DecodeDynamicBlock(PngBitReader br, PngByteWriter dst) {
@@ -630,12 +735,13 @@ public class PngCodec {
         }
 
         byte[] clLens = new byte[19];
+        int[] clOrd = PngCodec.s_clOrder;
         for (int i = 0; i < hclen; i = i + 1) {
             int b = br.ReadBits(3);
             if (b < 0) {
                 return false;
             }
-            clLens[PngCodec.ClOrder(i)] = (byte)b;
+            clLens[clOrd[i]] = (byte)b;
         }
 
         PngHuffTable clHuff = new PngHuffTable();
@@ -720,7 +826,7 @@ public class PngCodec {
             return null;
         }
         if ((flg & 32) != 0) {
-            return null; // Preset dictionary not permitted in PNG
+            return null;
         }
 
         PngBitReader br = new PngBitReader(src, 2, srcLen);
@@ -787,38 +893,43 @@ public class PngCodec {
         int bpp
     ) {
         if (filterType == 0) {
-            for (int i = 0; i < rowBytes; i = i + 1) {
-                curRow[i] = raw[rawOffset + i];
-            }
+            Buffer.BlockCopy(raw, rawOffset, curRow, 0, rowBytes);
             return true;
         }
+        int head = bpp < rowBytes ? bpp : rowBytes;
         if (filterType == 1) {
-            for (int i = 0; i < rowBytes; i = i + 1) {
-                int a = i >= bpp ? (curRow[i - bpp] & 255) : 0;
-                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + a) & 255);
+            for (int i = 0; i < head; i = i + 1) {
+                curRow[i] = raw[rawOffset + i];
+            }
+            for (int i = head; i < rowBytes; i = i + 1) {
+                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + (curRow[i - bpp] & 255)) & 255);
             }
             return true;
         }
         if (filterType == 2) {
             for (int i = 0; i < rowBytes; i = i + 1) {
-                int b = prevRow[i] & 255;
-                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + b) & 255);
+                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + (prevRow[i] & 255)) & 255);
             }
             return true;
         }
         if (filterType == 3) {
-            for (int i = 0; i < rowBytes; i = i + 1) {
-                int a = i >= bpp ? (curRow[i - bpp] & 255) : 0;
-                int b = prevRow[i] & 255;
-                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + ((a + b) >> 1)) & 255);
+            for (int i = 0; i < head; i = i + 1) {
+                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + ((prevRow[i] & 255) >> 1)) & 255);
+            }
+            for (int i = head; i < rowBytes; i = i + 1) {
+                int avg = ((curRow[i - bpp] & 255) + (prevRow[i] & 255)) >> 1;
+                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + avg) & 255);
             }
             return true;
         }
         if (filterType == 4) {
-            for (int i = 0; i < rowBytes; i = i + 1) {
-                int a = i >= bpp ? (curRow[i - bpp] & 255) : 0;
+            for (int i = 0; i < head; i = i + 1) {
+                curRow[i] = (byte)(((raw[rawOffset + i] & 255) + (prevRow[i] & 255)) & 255);
+            }
+            for (int i = head; i < rowBytes; i = i + 1) {
+                int a = curRow[i - bpp] & 255;
                 int b = prevRow[i] & 255;
-                int c = i >= bpp ? (prevRow[i - bpp] & 255) : 0;
+                int c = prevRow[i - bpp] & 255;
                 int pr = PngCodec.PaethPredictor(a, b, c);
                 curRow[i] = (byte)(((raw[rawOffset + i] & 255) + pr) & 255);
             }
@@ -840,6 +951,27 @@ public class PngCodec {
         int imgW = dst.Width;
         int ct = info.ColorType;
         int bd = info.BitDepth;
+
+        if (bd == 8 && x0 == 0 && dx == 1) {
+            int rowDst = dstY * imgW * 4;
+            if (ct == 6) {
+                Buffer.BlockCopy(row, 0, px, rowDst, passW * 4);
+                return true;
+            }
+            if (ct == 2 && !info.HasTrns) {
+                int si = 0;
+                int di = rowDst;
+                for (int x = 0; x < passW; x = x + 1) {
+                    px[di] = row[si];
+                    px[di + 1] = row[si + 1];
+                    px[di + 2] = row[si + 2];
+                    px[di + 3] = (byte)255;
+                    si = si + 3;
+                    di = di + 4;
+                }
+                return true;
+            }
+        }
 
         if (bd < 8) {
             int samplesPerByte = 8 / bd;
@@ -924,7 +1056,6 @@ public class PngCodec {
             return true;
         }
 
-        // 16-bit samples (big-endian): map high byte to 8-bit, match tRNS on full 16-bit value.
         for (int x = 0; x < passW; x = x + 1) {
             int di = (dstY * imgW + (x0 + x * dx)) * 4;
             if (ct == 0) {
@@ -1061,11 +1192,14 @@ public class PngCodec {
         if (!PngCodec.IsPng(data) || data.Length < 33) {
             return null;
         }
-        uint[] crcTable = PngCodec.MakeCrcTable();
+        uint[] crcTable = PngCodec.s_crcTable;
         PngHeaderInfo info = new PngHeaderInfo();
         bool hasIhdr = false;
         bool seenIend = false;
-        PngByteWriter idatBuf = new PngByteWriter(data.Length);
+        PngByteWriter idatBuf = null;
+        byte[] singleIdatSlice = null;
+        int singleIdatOff = 0;
+        int singleIdatLen = 0;
 
         int pos = 8;
         while (pos + 12 <= data.Length) {
@@ -1120,9 +1254,7 @@ public class PngCodec {
                 }
                 info.PaletteCount = chunkLen / 3;
                 info.Palette = new byte[chunkLen];
-                for (int i = 0; i < chunkLen; i = i + 1) {
-                    info.Palette[i] = data[dataStart + i];
-                }
+                Buffer.BlockCopy(data, dataStart, info.Palette, 0, chunkLen);
             } else if (chunkType == PngCodec.ChunkTrns) {
                 if (info.ColorType == 0 && chunkLen >= 2) {
                     int mask = info.BitDepth < 16 ? ((1 << info.BitDepth) - 1) : 65535;
@@ -1137,14 +1269,27 @@ public class PngCodec {
                 } else if (info.ColorType == 3 && chunkLen > 0) {
                     int n = chunkLen > 256 ? 256 : chunkLen;
                     info.TrnsAlpha = new byte[n];
-                    for (int i = 0; i < n; i = i + 1) {
-                        info.TrnsAlpha[i] = data[dataStart + i];
-                    }
+                    Buffer.BlockCopy(data, dataStart, info.TrnsAlpha, 0, n);
                     info.HasTrns = true;
                 }
             } else if (chunkType == PngCodec.ChunkIdat) {
-                if (!idatBuf.WriteBytes(data, dataStart, chunkLen)) {
-                    return null;
+                if (chunkLen > 0) {
+                    if (idatBuf == null && singleIdatSlice == null) {
+                        singleIdatSlice = data;
+                        singleIdatOff = dataStart;
+                        singleIdatLen = chunkLen;
+                    } else {
+                        if (idatBuf == null) {
+                            idatBuf = new PngByteWriter(data.Length);
+                            if (!idatBuf.WriteBytes(singleIdatSlice, singleIdatOff, singleIdatLen)) {
+                                return null;
+                            }
+                            singleIdatSlice = null;
+                        }
+                        if (!idatBuf.WriteBytes(data, dataStart, chunkLen)) {
+                            return null;
+                        }
+                    }
                 }
             } else if (chunkType == PngCodec.ChunkIend) {
                 seenIend = true;
@@ -1154,7 +1299,7 @@ public class PngCodec {
             pos = dataStart + chunkLen + 4;
         }
 
-        if (!hasIhdr || !seenIend || idatBuf.Length == 0) {
+        if (!hasIhdr || !seenIend || (idatBuf == null && singleIdatSlice == null)) {
             return null;
         }
         if (info.ColorType == 3 && (info.Palette == null || info.PaletteCount == 0)) {
@@ -1163,9 +1308,14 @@ public class PngCodec {
 
         int hintRow = (int)(((long)info.Width * (long)(info.Channels * info.BitDepth) + 7L) / 8L) + 1;
         long hintTotal = (long)hintRow * (long)info.Height;
-        int hint = hintTotal > 65536L && hintTotal < 67108864L ? (int)hintTotal : 4096;
+        int hint = hintTotal > 256L && hintTotal < 67108864L ? (int)hintTotal : 4096;
 
-        byte[] raw = PngCodec.InflateZlib(idatBuf.Data, idatBuf.Length, hint);
+        byte[] raw;
+        if (singleIdatSlice != null) {
+            raw = PngCodec.InflateZlibSlice(singleIdatSlice, singleIdatOff, singleIdatLen, hint);
+        } else {
+            raw = PngCodec.InflateZlibSlice(idatBuf.Data, 0, idatBuf.Length, hint);
+        }
         if (raw == null) {
             return null;
         }
@@ -1177,7 +1327,6 @@ public class PngCodec {
                 return null;
             }
         } else {
-            // Adam7 7-pass interlace schedule
             if (!PngCodec.DecodePass(info, raw, ref rawPos, img, 0, 0, 8, 8)) { return null; }
             if (!PngCodec.DecodePass(info, raw, ref rawPos, img, 4, 0, 8, 8)) { return null; }
             if (!PngCodec.DecodePass(info, raw, ref rawPos, img, 0, 4, 4, 8)) { return null; }
@@ -1189,12 +1338,65 @@ public class PngCodec {
         return img;
     }
 
-    // ---- PNG Encoder (Adaptive Filtering + Fixed-Huffman LZ77 / Stored DEFLATE) ----
+    private static byte[] InflateZlibSlice(byte[] src, int srcOff, int srcLen, int expectedHint) {
+        if (src == null || srcLen < 6 || srcOff < 0 || srcOff + srcLen > src.Length) {
+            return null;
+        }
+        int cmf = src[srcOff] & 255;
+        int flg = src[srcOff + 1] & 255;
+        if ((cmf & 15) != 8 || (cmf >> 4) > 7) {
+            return null;
+        }
+        if (((cmf << 8) | flg) % 31 != 0) {
+            return null;
+        }
+        if ((flg & 32) != 0) {
+            return null;
+        }
 
-    private static int SignedByteAbs(int b) {
-        int v = b & 255;
-        return v < 128 ? v : 256 - v;
+        int srcEnd = srcOff + srcLen;
+        PngBitReader br = new PngBitReader(src, srcOff + 2, srcEnd);
+        int initCap = expectedHint > 256 ? expectedHint : 256;
+        PngByteWriter dst = new PngByteWriter(initCap);
+
+        for (;;) {
+            int bfinal = br.ReadBits(1);
+            int btype = br.ReadBits(2);
+            if (bfinal < 0 || btype < 0) {
+                return null;
+            }
+            bool ok = false;
+            if (btype == 0) {
+                ok = PngCodec.DecodeStoredBlock(br, dst);
+            } else if (btype == 1) {
+                ok = PngCodec.DecodeFixedBlock(br, dst);
+            } else if (btype == 2) {
+                ok = PngCodec.DecodeDynamicBlock(br, dst);
+            }
+            if (!ok) {
+                return null;
+            }
+            if (bfinal != 0) {
+                break;
+            }
+        }
+
+        br.AlignByte();
+        if (br.Pos + 4 > srcEnd) {
+            return null;
+        }
+        uint expectedAdler = PngCodec.ReadUInt32BE(src, br.Pos);
+        uint actualAdler = PngCodec.ComputeAdler32(dst.Data, 0, dst.Length);
+        if (expectedAdler != actualAdler) {
+            return null;
+        }
+        if (dst.Length == dst.Data.Length) {
+            return dst.Data;
+        }
+        return dst.ToArray();
     }
+
+    // ---- PNG Encoder (Adaptive Filtering + Fixed-Huffman LZ77 / Stored DEFLATE) ----
 
     private static byte[] FilterImageScanlines(DecodedImage img) {
         int w = img.Width;
@@ -1204,109 +1406,179 @@ public class PngCodec {
         byte[] outBuf = new byte[h * (rowBytes + 1)];
         byte[] cand = new byte[rowBytes];
         byte[] best = new byte[rowBytes];
+        int head = rowBytes < 4 ? rowBytes : 4;
 
         for (int y = 0; y < h; y = y + 1) {
             int rowStart = y * rowBytes;
-            int prevStart = (y - 1) * rowBytes;
-            int bestType = 0;
-            int bestScore = 2147483647;
+            int prevStart = rowStart - rowBytes;
 
-            for (int f = 0; f < 5; f = f + 1) {
+            // Filter 0: None (accumulate score directly from src without writing cand)
+            int s0 = 0;
+            for (int i = 0; i < rowBytes; i = i + 1) {
+                int v = src[rowStart + i] & 255;
+                s0 = s0 + (v < 128 ? v : 256 - v);
+            }
+            int bestType = 0;
+            int bestScore = s0;
+
+            // Filter 1: Sub
+            {
                 int score = 0;
-                for (int i = 0; i < rowBytes; i = i + 1) {
-                    int x = src[rowStart + i] & 255;
-                    int pred = 0;
-                    if (f == 1) {
-                        pred = i >= 4 ? (src[rowStart + i - 4] & 255) : 0;
-                    } else if (f == 2) {
-                        pred = y > 0 ? (src[prevStart + i] & 255) : 0;
-                    } else if (f == 3) {
-                        int a = i >= 4 ? (src[rowStart + i - 4] & 255) : 0;
-                        int b = y > 0 ? (src[prevStart + i] & 255) : 0;
-                        pred = (a + b) >> 1;
-                    } else if (f == 4) {
-                        int a = i >= 4 ? (src[rowStart + i - 4] & 255) : 0;
-                        int b = y > 0 ? (src[prevStart + i] & 255) : 0;
-                        int c = (y > 0 && i >= 4) ? (src[prevStart + i - 4] & 255) : 0;
-                        pred = PngCodec.PaethPredictor(a, b, c);
-                    }
-                    int val = (x - pred) & 255;
+                for (int i = 0; i < head; i = i + 1) {
+                    int val = src[rowStart + i] & 255;
                     cand[i] = (byte)val;
-                    score = score + PngCodec.SignedByteAbs(val);
-                    if (score >= bestScore) {
-                        break;
+                    score = score + (val < 128 ? val : 256 - val);
+                    if (score >= bestScore) { break; }
+                }
+                if (score < bestScore) {
+                    for (int i = head; i < rowBytes; i = i + 1) {
+                        int val = ((src[rowStart + i] & 255) - (src[rowStart + i - 4] & 255)) & 255;
+                        cand[i] = (byte)val;
+                        score = score + (val < 128 ? val : 256 - val);
+                        if (score >= bestScore) { break; }
                     }
                 }
                 if (score < bestScore) {
                     bestScore = score;
-                    bestType = f;
+                    bestType = 1;
+                    byte[] tmp = best; best = cand; cand = tmp;
+                }
+            }
+
+            if (y > 0) {
+                // Filter 2: Up (on y==0 pred==0 so score==s0 >= bestScore, never wins)
+                {
+                    int score = 0;
                     for (int i = 0; i < rowBytes; i = i + 1) {
-                        best[i] = cand[i];
+                        int val = ((src[rowStart + i] & 255) - (src[prevStart + i] & 255)) & 255;
+                        cand[i] = (byte)val;
+                        score = score + (val < 128 ? val : 256 - val);
+                        if (score >= bestScore) { break; }
                     }
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestType = 2;
+                        byte[] tmp = best; best = cand; cand = tmp;
+                    }
+                }
+
+                // Filter 3: Average (y > 0)
+                {
+                    int score = 0;
+                    for (int i = 0; i < head; i = i + 1) {
+                        int pred = (src[prevStart + i] & 255) >> 1;
+                        int val = ((src[rowStart + i] & 255) - pred) & 255;
+                        cand[i] = (byte)val;
+                        score = score + (val < 128 ? val : 256 - val);
+                        if (score >= bestScore) { break; }
+                    }
+                    if (score < bestScore) {
+                        for (int i = head; i < rowBytes; i = i + 1) {
+                            int pred = ((src[rowStart + i - 4] & 255) + (src[prevStart + i] & 255)) >> 1;
+                            int val = ((src[rowStart + i] & 255) - pred) & 255;
+                            cand[i] = (byte)val;
+                            score = score + (val < 128 ? val : 256 - val);
+                            if (score >= bestScore) { break; }
+                        }
+                    }
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestType = 3;
+                        byte[] tmp = best; best = cand; cand = tmp;
+                    }
+                }
+
+                // Filter 4: Paeth (on y==0 b==0 && c==0 so Paeth(a,0,0)==a, score==Filter1 >= bestScore)
+                {
+                    int score = 0;
+                    for (int i = 0; i < head; i = i + 1) {
+                        int val = ((src[rowStart + i] & 255) - (src[prevStart + i] & 255)) & 255;
+                        cand[i] = (byte)val;
+                        score = score + (val < 128 ? val : 256 - val);
+                        if (score >= bestScore) { break; }
+                    }
+                    if (score < bestScore) {
+                        for (int i = head; i < rowBytes; i = i + 1) {
+                            int a = src[rowStart + i - 4] & 255;
+                            int b = src[prevStart + i] & 255;
+                            int c = src[prevStart + i - 4] & 255;
+                            int p = a + b - c;
+                            int pa = p >= a ? p - a : a - p;
+                            int pb = p >= b ? p - b : b - p;
+                            int pc = p >= c ? p - c : c - p;
+                            int pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+                            int val = ((src[rowStart + i] & 255) - pred) & 255;
+                            cand[i] = (byte)val;
+                            score = score + (val < 128 ? val : 256 - val);
+                            if (score >= bestScore) { break; }
+                        }
+                    }
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestType = 4;
+                        byte[] tmp = best; best = cand; cand = tmp;
+                    }
+                }
+            } else {
+                // y == 0: only Filter 3 (Average with b == 0 -> pred = a >> 1) can differ from Filter 0 / Filter 1
+                int score = 0;
+                for (int i = 0; i < head; i = i + 1) {
+                    int val = src[rowStart + i] & 255;
+                    cand[i] = (byte)val;
+                    score = score + (val < 128 ? val : 256 - val);
+                    if (score >= bestScore) { break; }
+                }
+                if (score < bestScore) {
+                    for (int i = head; i < rowBytes; i = i + 1) {
+                        int pred = (src[rowStart + i - 4] & 255) >> 1;
+                        int val = ((src[rowStart + i] & 255) - pred) & 255;
+                        cand[i] = (byte)val;
+                        score = score + (val < 128 ? val : 256 - val);
+                        if (score >= bestScore) { break; }
+                    }
+                }
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestType = 3;
+                    byte[] tmp = best; best = cand; cand = tmp;
                 }
             }
 
             int dstOff = y * (rowBytes + 1);
             outBuf[dstOff] = (byte)bestType;
-            for (int i = 0; i < rowBytes; i = i + 1) {
-                outBuf[dstOff + 1 + i] = best[i];
+            if (bestType == 0) {
+                Buffer.BlockCopy(src, rowStart, outBuf, dstOff + 1, rowBytes);
+            } else {
+                Buffer.BlockCopy(best, 0, outBuf, dstOff + 1, rowBytes);
             }
         }
         return outBuf;
     }
 
-    private static bool WriteFixedLitSym(PngBitWriter bw, int sym) {
-        if (sym <= 143) {
-            return bw.WriteBits(PngHuffTable.BitReverse((uint)(48 + sym), 8), 8);
-        }
-        if (sym <= 255) {
-            return bw.WriteBits(PngHuffTable.BitReverse((uint)(400 + (sym - 144)), 9), 9);
-        }
-        if (sym <= 279) {
-            return bw.WriteBits(PngHuffTable.BitReverse((uint)(sym - 256), 7), 7);
-        }
-        return bw.WriteBits(PngHuffTable.BitReverse((uint)(192 + (sym - 280)), 8), 8);
-    }
-
     private static bool WriteFixedLengthMatch(PngBitWriter bw, int matchLen, int dist) {
-        int lsym = 285;
-        for (int s = 257; s <= 284; s = s + 1) {
-            int nextBase = PngCodec.LenBase(s + 1);
-            if (matchLen < nextBase) {
-                lsym = s;
-                break;
-            }
-        }
-        if (!PngCodec.WriteFixedLitSym(bw, lsym)) {
-            return false;
-        }
-        int lex = PngCodec.LenExtra(lsym);
+        int lsym = PngCodec.s_lenSym[matchLen];
+        int lIdx = lsym - 257;
+        ulong bits = (ulong)PngCodec.s_fixedLitCode[lsym];
+        int bitCount = PngCodec.s_fixedLitLen[lsym];
+        int lex = PngCodec.s_lenExtra[lIdx];
         if (lex > 0) {
-            if (!bw.WriteBits((uint)(matchLen - PngCodec.LenBase(lsym)), lex)) {
-                return false;
-            }
+            bits = bits | (((ulong)(matchLen - PngCodec.s_lenBase[lIdx])) << bitCount);
+            bitCount = bitCount + lex;
         }
 
-        int dsym = 29;
-        for (int d = 0; d <= 28; d = d + 1) {
-            if (dist < PngCodec.DistBase(d + 1)) {
-                dsym = d;
-                break;
-            }
-        }
-        if (!bw.WriteBits(PngHuffTable.BitReverse((uint)dsym, 5), 5)) {
-            return false;
-        }
-        int dex = PngCodec.DistExtra(dsym);
+        int d0 = dist - 1;
+        int dsym = d0 < 256 ? PngCodec.s_distSymLo[d0] : PngCodec.s_distSymHi[d0 >> 7];
+        bits = bits | (((ulong)PngCodec.s_fixedDistCode[dsym]) << bitCount);
+        bitCount = bitCount + 5;
+        int dex = PngCodec.s_distExtra[dsym];
         if (dex > 0) {
-            if (!bw.WriteBits((uint)(dist - PngCodec.DistBase(dsym)), dex)) {
-                return false;
-            }
+            bits = bits | (((ulong)(dist - PngCodec.s_distBase[dsym])) << bitCount);
+            bitCount = bitCount + dex;
         }
-        return true;
+        return bw.WriteBits(bits, bitCount);
     }
 
-    private static byte[] DeflateStoredZlib(byte[] raw) {
+    private static PngByteWriter DeflateStoredZlibBuf(byte[] raw) {
         int total = raw.Length;
         int numBlocks = (total + 65534) / 65535;
         if (numBlocks < 1) {
@@ -1338,33 +1610,35 @@ public class PngCodec {
 
         uint adler = PngCodec.ComputeAdler32(raw, 0, total);
         w.WriteUInt32BE(adler);
-        return w.ToArray();
+        return w;
     }
 
-    private static byte[] DeflateFixedZlib(byte[] raw) {
+    private static PngByteWriter DeflateFixedZlibBuf(byte[] raw) {
         int n = raw.Length;
         PngBitWriter bw = new PngBitWriter(n / 2 + 64);
         bw.Output.WriteByte((byte)0x78);
         bw.Output.WriteByte((byte)0x01);
 
-        // BFINAL = 1, BTYPE = 01 (Fixed Huffman)
-        bw.WriteBits(1U, 1);
-        bw.WriteBits(1U, 2);
+        // BFINAL = 1, BTYPE = 01 (Fixed Huffman) => 3 bits: 0b011 = 3UL
+        bw.WriteBits(3UL, 3);
 
         int hashSize = 8192;
         int hashMask = hashSize - 1;
         int[] head = new int[hashSize];
-        for (int i = 0; i < hashSize; i = i + 1) {
-            head[i] = -1;
-        }
+        Buffer.FillBytes(head, 0, hashSize, (byte)255);
         int[] prev = new int[32768];
+        uint[] litCodes = PngCodec.s_fixedLitCode;
+        int[] litLens = PngCodec.s_fixedLitLen;
 
         int pos = 0;
         while (pos < n) {
             int bestLen = 0;
             int bestDist = 0;
+            byte r0 = raw[pos];
             if (pos + 2 < n) {
-                int h = (((raw[pos] & 255) << 10) ^ ((raw[pos + 1] & 255) << 5) ^ (raw[pos + 2] & 255)) & hashMask;
+                byte r1 = raw[pos + 1];
+                byte r2 = raw[pos + 2];
+                int h = (((r0 & 255) << 10) ^ ((r1 & 255) << 5) ^ (r2 & 255)) & hashMask;
                 int cand = head[h];
                 prev[pos & 32767] = cand;
                 head[h] = pos;
@@ -1379,7 +1653,8 @@ public class PngCodec {
                     if (dist <= 0 || dist >= 32768) {
                         break;
                     }
-                    if (raw[cand] == raw[pos] && raw[cand + 1] == raw[pos + 1] && raw[cand + 2] == raw[pos + 2]) {
+                    if ((bestLen < 3 || raw[cand + bestLen] == raw[pos + bestLen])
+                        && raw[cand] == r0 && raw[cand + 1] == r1 && raw[cand + 2] == r2) {
                         int mlen = 3;
                         while (mlen < maxLen && raw[cand + mlen] == raw[pos + mlen]) {
                             mlen = mlen + 1;
@@ -1387,7 +1662,7 @@ public class PngCodec {
                         if (mlen > bestLen) {
                             bestLen = mlen;
                             bestDist = dist;
-                            if (bestLen >= 64) {
+                            if (bestLen >= 64 || bestLen >= maxLen) {
                                 break;
                             }
                         }
@@ -1403,7 +1678,8 @@ public class PngCodec {
                 }
                 int endMatch = pos + bestLen;
                 int ins = pos + 1;
-                while (ins < endMatch && ins + 2 < n) {
+                int insLim = endMatch < n - 2 ? endMatch : n - 2;
+                while (ins < insLim) {
                     int h2 = (((raw[ins] & 255) << 10) ^ ((raw[ins + 1] & 255) << 5) ^ (raw[ins + 2] & 255)) & hashMask;
                     prev[ins & 32767] = head[h2];
                     head[h2] = ins;
@@ -1411,7 +1687,8 @@ public class PngCodec {
                 }
                 pos = endMatch;
             } else {
-                if (!PngCodec.WriteFixedLitSym(bw, raw[pos] & 255)) {
+                int sym = r0 & 255;
+                if (!bw.WriteBits((ulong)litCodes[sym], litLens[sym])) {
                     return null;
                 }
                 pos = pos + 1;
@@ -1419,19 +1696,18 @@ public class PngCodec {
         }
 
         // End-of-block symbol (256)
-        if (!PngCodec.WriteFixedLitSym(bw, 256)) {
+        if (!bw.WriteBits((ulong)litCodes[256], litLens[256])) {
             return null;
         }
         bw.FlushBits();
         uint adler = PngCodec.ComputeAdler32(raw, 0, n);
         bw.Output.WriteUInt32BE(adler);
 
-        // Fall back to stored blocks if fixed Huffman expanded incompressible input.
         int storedSize = n + ((n + 65534) / 65535) * 5 + 6;
         if (bw.Output.Length > storedSize) {
-            return PngCodec.DeflateStoredZlib(raw);
+            return PngCodec.DeflateStoredZlibBuf(raw);
         }
-        return bw.Output.ToArray();
+        return bw.Output;
     }
 
     private static void WriteChunk(PngByteWriter outW, uint[] crcTable, uint chunkType, byte[] payload, int payloadOffset, int payloadLen) {
@@ -1460,17 +1736,18 @@ public class PngCodec {
         }
 
         byte[] filtered = PngCodec.FilterImageScanlines(straight);
-        byte[] zlibData = compress
-            ? PngCodec.DeflateFixedZlib(filtered)
-            : PngCodec.DeflateStoredZlib(filtered);
-        if (zlibData == null) {
+        PngByteWriter zlibBuf = compress
+            ? PngCodec.DeflateFixedZlibBuf(filtered)
+            : PngCodec.DeflateStoredZlibBuf(filtered);
+        if (zlibBuf == null) {
             return null;
         }
+        byte[] zlibData = zlibBuf.Data;
+        int zlibLen = zlibBuf.Length;
 
-        uint[] crcTable = PngCodec.MakeCrcTable();
-        PngByteWriter outW = new PngByteWriter(zlibData.Length + 128);
+        uint[] crcTable = PngCodec.s_crcTable;
+        PngByteWriter outW = new PngByteWriter(zlibLen + 64);
 
-        // 8-byte PNG signature
         outW.WriteByte((byte)137);
         outW.WriteByte((byte)80);
         outW.WriteByte((byte)78);
@@ -1480,7 +1757,6 @@ public class PngCodec {
         outW.WriteByte((byte)26);
         outW.WriteByte((byte)10);
 
-        // IHDR (13 bytes)
         byte[] ihdr = new byte[13];
         uint wU = (uint)straight.Width;
         uint hU = (uint)straight.Height;
@@ -1492,17 +1768,16 @@ public class PngCodec {
         ihdr[5] = (byte)((hU >> 16) & 255U);
         ihdr[6] = (byte)((hU >> 8) & 255U);
         ihdr[7] = (byte)(hU & 255U);
-        ihdr[8] = (byte)8; // bit depth
-        ihdr[9] = (byte)6; // RGBA
-        ihdr[10] = (byte)0; // deflate
-        ihdr[11] = (byte)0; // adaptive filter
-        ihdr[12] = (byte)0; // non-interlaced
+        ihdr[8] = (byte)8;
+        ihdr[9] = (byte)6;
+        ihdr[10] = (byte)0;
+        ihdr[11] = (byte)0;
+        ihdr[12] = (byte)0;
         PngCodec.WriteChunk(outW, crcTable, PngCodec.ChunkIhdr, ihdr, 0, 13);
 
-        // IDAT chunks (split at 65536 bytes per chunk for streaming friendliness)
         int idatOff = 0;
-        while (idatOff < zlibData.Length) {
-            int seg = zlibData.Length - idatOff;
+        while (idatOff < zlibLen) {
+            int seg = zlibLen - idatOff;
             if (seg > 65536) {
                 seg = 65536;
             }
@@ -1510,7 +1785,6 @@ public class PngCodec {
             idatOff = idatOff + seg;
         }
 
-        // IEND (0 bytes)
         PngCodec.WriteChunk(outW, crcTable, PngCodec.ChunkIend, null, 0, 0);
         return outW.ToArray();
     }
