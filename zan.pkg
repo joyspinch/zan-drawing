@@ -3,7 +3,7 @@ namespace_root = "Zan.Drawing"
 version = "1.0.0"
 description = "2D drawing primitives, image buffer, pixel operations, raw document printing (Zan.Drawing), and image decoding/caching (Zan.Drawing.Imaging.ImageCodec)"
 author = "Zan Team"
-license = "MIT"
+license = "LicenseRef-Zan-MIT-Custom"
 capabilities = ["File", "Native", "Process"]
 
 [dependencies]
