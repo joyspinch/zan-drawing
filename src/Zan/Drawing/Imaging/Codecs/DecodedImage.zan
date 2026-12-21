@@ -86,7 +86,6 @@ public class DecodedImage {
         return this.Width * 4;
     }
 
-    // Returns packed 0xRRGGBBAA, or 0 if out of bounds.
     public uint GetPixel(int x, int y) {
         if (x < 0 || y < 0 || x >= this.Width || y >= this.Height) {
             return 0U;
@@ -110,7 +109,6 @@ public class DecodedImage {
         this.Pixels[idx + 3] = a;
     }
 
-    // Sets a pixel from packed 0xRRGGBBAA.
     public void SetPixelRgba(int x, int y, uint rgba) {
         if (x < 0 || y < 0 || x >= this.Width || y >= this.Height) {
             return;
@@ -122,7 +120,6 @@ public class DecodedImage {
         this.Pixels[idx + 3] = (byte)(rgba & 255U);
     }
 
-    // Returns packed 0xAARRGGBB matching zan_bitmap pixel layout.
     public uint GetPixelArgb(int x, int y) {
         if (x < 0 || y < 0 || x >= this.Width || y >= this.Height) {
             return 0U;
@@ -135,7 +132,6 @@ public class DecodedImage {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    // Sets a pixel from packed 0xAARRGGBB matching zan_bitmap pixel layout.
     public void SetPixelArgb(int x, int y, uint argb) {
         if (x < 0 || y < 0 || x >= this.Width || y >= this.Height) {
             return;
@@ -147,7 +143,6 @@ public class DecodedImage {
         this.Pixels[idx + 3] = (byte)((argb >> 24) & 255U);
     }
 
-    // Exports RGBA8888 pixels as packed 0xAARRGGBB array (zan_bitmap compatible).
     public uint[] ToArgb32() {
         if (!this.IsValid()) {
             return new uint[0];
@@ -157,17 +152,16 @@ public class DecodedImage {
         byte[] px = this.Pixels;
         int si = 0;
         for (int i = 0; i < count; i = i + 1) {
-            uint r = (uint)(px[si] & 255);
-            uint g = (uint)(px[si + 1] & 255);
-            uint b = (uint)(px[si + 2] & 255);
-            uint a = (uint)(px[si + 3] & 255);
+            uint r = (uint)px[si];
+            uint g = (uint)px[si + 1];
+            uint b = (uint)px[si + 2];
+            uint a = (uint)px[si + 3];
             result[i] = (a << 24) | (r << 16) | (g << 8) | b;
             si = si + 4;
         }
         return result;
     }
 
-    // Constructs an DecodedImage from packed 0xAARRGGBB pixels with pixel stride.
     public static DecodedImage FromArgb32(int width, int height, uint[] argbPixels, int stridePixels) {
         if (!DecodedImage.CheckDimensions(width, height) || argbPixels == null) {
             return null;
@@ -195,6 +189,7 @@ public class DecodedImage {
     }
 
     // Converts straight-alpha RGBA8888 to premultiplied-alpha RGBA8888 in-place.
+    // Exact identity for v in [0..65025]: (v + 127) / 255 == (v * 257 + 32896) >> 16.
     public void PremultiplyAlpha() {
         if (this.IsPremultiplied || !this.IsValid()) {
             return;
@@ -202,7 +197,7 @@ public class DecodedImage {
         byte[] px = this.Pixels;
         int totalBytes = this.Width * this.Height * 4;
         for (int i = 0; i < totalBytes; i = i + 4) {
-            int a = px[i + 3] & 255;
+            int a = (int)px[i + 3];
             if (a == 255) {
                 continue;
             }
@@ -212,14 +207,13 @@ public class DecodedImage {
                 px[i + 2] = (byte)0;
                 continue;
             }
-            px[i] = (byte)(((px[i] & 255) * a + 127) / 255);
-            px[i + 1] = (byte)(((px[i + 1] & 255) * a + 127) / 255);
-            px[i + 2] = (byte)(((px[i + 2] & 255) * a + 127) / 255);
+            px[i] = (byte)((((int)px[i] * a) * 257 + 32896) >> 16);
+            px[i + 1] = (byte)((((int)px[i + 1] * a) * 257 + 32896) >> 16);
+            px[i + 2] = (byte)((((int)px[i + 2] * a) * 257 + 32896) >> 16);
         }
         this.IsPremultiplied = true;
     }
 
-    // Converts premultiplied-alpha RGBA8888 back to straight-alpha RGBA8888 in-place.
     public void UnpremultiplyAlpha() {
         if (!this.IsPremultiplied || !this.IsValid()) {
             return;
@@ -227,7 +221,7 @@ public class DecodedImage {
         byte[] px = this.Pixels;
         int totalBytes = this.Width * this.Height * 4;
         for (int i = 0; i < totalBytes; i = i + 4) {
-            int a = px[i + 3] & 255;
+            int a = (int)px[i + 3];
             if (a == 255) {
                 continue;
             }
@@ -238,9 +232,9 @@ public class DecodedImage {
                 continue;
             }
             int half = a >> 1;
-            int r = ((px[i] & 255) * 255 + half) / a;
-            int g = ((px[i + 1] & 255) * 255 + half) / a;
-            int b = ((px[i + 2] & 255) * 255 + half) / a;
+            int r = ((int)px[i] * 255 + half) / a;
+            int g = ((int)px[i + 1] * 255 + half) / a;
+            int b = ((int)px[i + 2] * 255 + half) / a;
             px[i] = DecodedImage.ClampByte(r);
             px[i + 1] = DecodedImage.ClampByte(g);
             px[i + 2] = DecodedImage.ClampByte(b);
@@ -254,9 +248,8 @@ public class DecodedImage {
         }
         int totalBytes = this.Width * this.Height * 4;
         byte[] copy = new byte[totalBytes];
-        byte[] src = this.Pixels;
-        for (int i = 0; i < totalBytes; i = i + 1) {
-            copy[i] = src[i];
+        if (totalBytes > 0) {
+            Buffer.BlockCopy(this.Pixels, 0, copy, 0, totalBytes);
         }
         return new DecodedImage(this.Width, this.Height, copy, this.IsPremultiplied);
     }
@@ -301,7 +294,7 @@ public class DecodedImage {
         if (x < 0 || y < 0 || x >= this.Width || y >= this.Height) {
             return;
         }
-        int a = sa & 255;
+        int a = (int)sa;
         if (a == 0) {
             return;
         }
@@ -315,23 +308,38 @@ public class DecodedImage {
             return;
         }
         int invA = 255 - a;
-        int dr = px[idx] & 255;
-        int dg = px[idx + 1] & 255;
-        int db = px[idx + 2] & 255;
-        int da = px[idx + 3] & 255;
+        int da = (int)px[idx + 3];
 
         if (this.IsPremultiplied) {
-            int pr = ((sr & 255) * a + 127) / 255;
-            int pg = ((sg & 255) * a + 127) / 255;
-            int pb = ((sb & 255) * a + 127) / 255;
-            px[idx] = DecodedImage.ClampByte(pr + (dr * invA + 127) / 255);
-            px[idx + 1] = DecodedImage.ClampByte(pg + (dg * invA + 127) / 255);
-            px[idx + 2] = DecodedImage.ClampByte(pb + (db * invA + 127) / 255);
-            px[idx + 3] = DecodedImage.ClampByte(a + (da * invA + 127) / 255);
+            int dr = (int)px[idx];
+            int dg = (int)px[idx + 1];
+            int db = (int)px[idx + 2];
+            int pr = (((int)sr * a) * 257 + 32896) >> 16;
+            int pg = (((int)sg * a) * 257 + 32896) >> 16;
+            int pb = (((int)sb * a) * 257 + 32896) >> 16;
+            px[idx] = DecodedImage.ClampByte(pr + (((dr * invA) * 257 + 32896) >> 16));
+            px[idx + 1] = DecodedImage.ClampByte(pg + (((dg * invA) * 257 + 32896) >> 16));
+            px[idx + 2] = DecodedImage.ClampByte(pb + (((db * invA) * 257 + 32896) >> 16));
+            px[idx + 3] = DecodedImage.ClampByte(a + (((da * invA) * 257 + 32896) >> 16));
             return;
         }
 
-        int outA = a + (da * invA + 127) / 255;
+        if (da == 255) {
+            px[idx] = (byte)((((int)sr * a + (int)px[idx] * invA) * 257 + 32896) >> 16);
+            px[idx + 1] = (byte)((((int)sg * a + (int)px[idx + 1] * invA) * 257 + 32896) >> 16);
+            px[idx + 2] = (byte)((((int)sb * a + (int)px[idx + 2] * invA) * 257 + 32896) >> 16);
+            return;
+        }
+        if (da == 0) {
+            px[idx] = sr;
+            px[idx + 1] = sg;
+            px[idx + 2] = sb;
+            px[idx + 3] = sa;
+            return;
+        }
+
+        int daScaled = ((da * invA) * 257 + 32896) >> 16;
+        int outA = a + daScaled;
         if (outA <= 0) {
             px[idx] = (byte)0;
             px[idx + 1] = (byte)0;
@@ -339,10 +347,10 @@ public class DecodedImage {
             px[idx + 3] = (byte)0;
             return;
         }
-        int daScaled = (da * invA + 127) / 255;
-        int outR = ((sr & 255) * a + dr * daScaled + (outA >> 1)) / outA;
-        int outG = ((sg & 255) * a + dg * daScaled + (outA >> 1)) / outA;
-        int outB = ((sb & 255) * a + db * daScaled + (outA >> 1)) / outA;
+        int halfA = outA >> 1;
+        int outR = ((int)sr * a + (int)px[idx] * daScaled + halfA) / outA;
+        int outG = ((int)sg * a + (int)px[idx + 1] * daScaled + halfA) / outA;
+        int outB = ((int)sb * a + (int)px[idx + 2] * daScaled + halfA) / outA;
         px[idx] = DecodedImage.ClampByte(outR);
         px[idx + 1] = DecodedImage.ClampByte(outG);
         px[idx + 2] = DecodedImage.ClampByte(outB);

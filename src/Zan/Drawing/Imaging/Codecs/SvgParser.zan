@@ -108,32 +108,21 @@ internal class SvgStyle {
     }
 }
 
-internal class SvgEdge {
-    public double X0;
-    public double Y0;
-    public double X1;
-    public double Y1;
-    public double InvSlope;
-    public int Dir;
-
-    public SvgEdge(double x0, double y0, double x1, double y1, int dir) {
-        this.X0 = x0;
-        this.Y0 = y0;
-        this.X1 = x1;
-        this.Y1 = y1;
-        this.Dir = dir;
-        this.InvSlope = (x1 - x0) / (y1 - y0);
-    }
-}
-
 internal class SvgSubpath {
     public List<double> Xs;
     public List<double> Ys;
     public bool Closed;
 
     public SvgSubpath() {
-        this.Xs = new List<double>();
-        this.Ys = new List<double>();
+        this.Xs = new List<double>(8);
+        this.Ys = new List<double>(8);
+        this.Closed = false;
+    }
+
+    public SvgSubpath(int capacity) {
+        int cap = capacity > 4 ? capacity : 4;
+        this.Xs = new List<double>(cap);
+        this.Ys = new List<double>(cap);
         this.Closed = false;
     }
 
@@ -148,6 +137,182 @@ internal class SvgSubpath {
         }
         this.Xs.Add(x);
         this.Ys.Add(y);
+    }
+}
+
+// Per-Rasterize reusable SoA edge table and scanline buffers.
+internal sealed class SvgRasterScratch {
+    public double[] EX0;
+    public double[] EY0;
+    public double[] EX1;
+    public double[] EY1;
+    public double[] EInvSlope;
+    public int[] EDir;
+    public int EdgeCount;
+    public int EdgeCap;
+
+    public double[] RowCov;
+    public double[] Xs;
+    public int[] Dirs;
+    public int[] First;
+    public int[] Next;
+
+    public double[] RowEX0;
+    public double[] RowEY0;
+    public double[] RowEY1;
+    public double[] RowESlope;
+    public int[] RowEDir;
+
+    public double[] PolyX;
+    public double[] PolyY;
+    public int PolyCount;
+
+    public SvgRasterScratch(int width, int height) {
+        this.EdgeCap = 256;
+        this.EX0 = new double[256];
+        this.EY0 = new double[256];
+        this.EX1 = new double[256];
+        this.EY1 = new double[256];
+        this.EInvSlope = new double[256];
+        this.EDir = new int[256];
+        this.EdgeCount = 0;
+
+        this.RowCov = new double[width > 0 ? width : 1];
+        this.Xs = new double[256];
+        this.Dirs = new int[256];
+        this.First = new int[height > 0 ? height : 1];
+        this.Next = new int[257];
+
+        this.RowEX0 = new double[256];
+        this.RowEY0 = new double[256];
+        this.RowEY1 = new double[256];
+        this.RowESlope = new double[256];
+        this.RowEDir = new int[256];
+
+        this.PolyX = new double[32];
+        this.PolyY = new double[32];
+        this.PolyCount = 0;
+    }
+
+    public void ResetEdges() {
+        this.EdgeCount = 0;
+    }
+
+    public void PolyReset() {
+        this.PolyCount = 0;
+    }
+
+    public void PolyAddPoint(double x, double y) {
+        int n = this.PolyCount;
+        if (n > 0) {
+            double dx = x - this.PolyX[n - 1];
+            double dy = y - this.PolyY[n - 1];
+            if (dx * dx + dy * dy < 1e-10) {
+                return;
+            }
+        }
+        this.PolyX[n] = x;
+        this.PolyY[n] = y;
+        this.PolyCount = n + 1;
+    }
+
+    public void PolyFlushEdges(ref double minY, ref double maxY) {
+        int n = this.PolyCount;
+        if (n < 2) {
+            return;
+        }
+        double prevX = this.PolyX[0];
+        double prevY = this.PolyY[0];
+        if (prevY < minY) { minY = prevY; }
+        if (prevY > maxY) { maxY = prevY; }
+        for (int i = 1; i < n; i = i + 1) {
+            double curX = this.PolyX[i];
+            double curY = this.PolyY[i];
+            if (curY < minY) { minY = curY; }
+            if (curY > maxY) { maxY = curY; }
+            this.AddDirectedEdge(prevX, prevY, curX, curY);
+            prevX = curX;
+            prevY = curY;
+        }
+        this.AddDirectedEdge(prevX, prevY, this.PolyX[0], this.PolyY[0]);
+    }
+
+    private void GrowEdges() {
+        int newCap = this.EdgeCap * 2;
+        double[] nx0 = new double[newCap];
+        double[] ny0 = new double[newCap];
+        double[] nx1 = new double[newCap];
+        double[] ny1 = new double[newCap];
+        double[] nsl = new double[newCap];
+        int[] ndir = new int[newCap];
+        for (int i = 0; i < this.EdgeCount; i = i + 1) {
+            nx0[i] = this.EX0[i];
+            ny0[i] = this.EY0[i];
+            nx1[i] = this.EX1[i];
+            ny1[i] = this.EY1[i];
+            nsl[i] = this.EInvSlope[i];
+            ndir[i] = this.EDir[i];
+        }
+        this.EX0 = nx0;
+        this.EY0 = ny0;
+        this.EX1 = nx1;
+        this.EY1 = ny1;
+        this.EInvSlope = nsl;
+        this.EDir = ndir;
+        this.EdgeCap = newCap;
+    }
+
+    public void AddDirectedEdge(double x0, double y0, double x1, double y1) {
+        double dy = y1 - y0;
+        if (Math.Abs(dy) < 1e-9) {
+            return;
+        }
+        int idx = this.EdgeCount;
+        if (idx >= this.EdgeCap) {
+            this.GrowEdges();
+        }
+        if (dy > 0.0) {
+            this.EX0[idx] = x0;
+            this.EY0[idx] = y0;
+            this.EX1[idx] = x1;
+            this.EY1[idx] = y1;
+            this.EDir[idx] = 1;
+            this.EInvSlope[idx] = (x1 - x0) / (y1 - y0);
+        } else {
+            this.EX0[idx] = x1;
+            this.EY0[idx] = y1;
+            this.EX1[idx] = x0;
+            this.EY1[idx] = y0;
+            this.EDir[idx] = -1;
+            this.EInvSlope[idx] = (x0 - x1) / (y0 - y1);
+        }
+        this.EdgeCount = idx + 1;
+    }
+
+    public void EnsureScanBuffers(int edgeCount, int rowSpan) {
+        if (this.Xs.Length < edgeCount) {
+            int cap = this.EdgeCap >= edgeCount ? this.EdgeCap : edgeCount;
+            this.Xs = new double[cap];
+            this.Dirs = new int[cap];
+            this.RowEX0 = new double[cap];
+            this.RowEY0 = new double[cap];
+            this.RowEY1 = new double[cap];
+            this.RowESlope = new double[cap];
+            this.RowEDir = new int[cap];
+        }
+        if (edgeCount >= 32 && rowSpan > 1) {
+            if (this.First.Length < rowSpan) {
+                this.First = new int[rowSpan];
+            } else {
+                for (int i = 0; i < rowSpan; i = i + 1) {
+                    this.First[i] = 0;
+                }
+            }
+            if (this.Next.Length < edgeCount + 1) {
+                int ncap = (this.EdgeCap >= edgeCount ? this.EdgeCap : edgeCount) + 1;
+                this.Next = new int[ncap];
+            }
+        }
     }
 }
 
@@ -171,10 +336,13 @@ internal class SvgXmlToken {
         this.TagName = tagName;
         this.IsEndTag = isEndTag;
         this.IsSelfClosing = isSelfClosing;
-        this.Attrs = new List<SvgXmlAttr>();
+        this.Attrs = isEndTag ? null : new List<SvgXmlAttr>(6);
     }
 
     public string GetAttr(string name) {
+        if (this.Attrs == null) {
+            return null;
+        }
         int n = this.Attrs.Count;
         for (int i = 0; i < n; i = i + 1) {
             if (this.Attrs[i].Name == name) {
@@ -194,6 +362,12 @@ internal class SvgNumberScanner {
         this.Text = text != null ? text : "";
         this.Pos = 0;
         this.Len = this.Text.Length;
+    }
+
+    public SvgNumberScanner(string text, int start, int end) {
+        this.Text = text != null ? text : "";
+        this.Pos = start >= 0 ? start : 0;
+        this.Len = end <= this.Text.Length ? end : this.Text.Length;
     }
 
     public static bool IsSpace(int c) {
@@ -340,6 +514,12 @@ public class SvgParser {
     private const double Pi = 3.14159265358979323846;
     private const double Kappa = 0.5522847498307936;
 
+    private static Dictionary<string, uint> namedColors;
+    private static double[] diskCos14;
+    private static double[] diskSin14;
+    private static double[] diskCos20;
+    private static double[] diskSin20;
+
     // ---- XML Entity & Tag Tokenizer ----
 
     private static string DecodeXmlEntities(string s) {
@@ -354,6 +534,28 @@ public class SvgParser {
         return r;
     }
 
+    private static string SliceLowerAscii(string s, int start, int count) {
+        if (count <= 0) {
+            return "";
+        }
+        int end = start + count;
+        bool cleanLower = true;
+        for (int k = start; k < end; k = k + 1) {
+            int c = s[k] & 255;
+            if ((c >= 65 && c <= 90) || c >= 128) {
+                cleanLower = false;
+                break;
+            }
+        }
+        if (cleanLower) {
+            if (start == 0 && count == s.Length) {
+                return s;
+            }
+            return s.Substring(start, count);
+        }
+        return s.Substring(start, count).ToLower();
+    }
+
     private static bool IsNameChar(int c) {
         if (c >= 65 && c <= 90) { return true; }
         if (c >= 97 && c <= 122) { return true; }
@@ -362,11 +564,11 @@ public class SvgParser {
     }
 
     private static List<SvgXmlToken> TokenizeXml(string xml) {
-        List<SvgXmlToken> tokens = new List<SvgXmlToken>();
         if (xml == null || xml.Length == 0) {
-            return tokens;
+            return new List<SvgXmlToken>();
         }
         int len = xml.Length;
+        List<SvgXmlToken> tokens = new List<SvgXmlToken>(len / 32 + 8);
         int i = 0;
         while (i < len) {
             int lt = xml.IndexOf("<", i);
@@ -390,7 +592,7 @@ public class SvgParser {
                     i = endCmt >= 0 ? (endCmt + 3) : len;
                     continue;
                 }
-                if (i + 7 < len && xml.Substring(i + 1, 7) == "[CDATA[") {
+                if (i + 7 < len && (xml[i + 1] & 255) == 91 && xml.Substring(i + 1, 7) == "[CDATA[") {
                     int endCd = xml.IndexOf("]]>", i + 8);
                     i = endCd >= 0 ? (endCd + 3) : len;
                     continue;
@@ -409,17 +611,22 @@ public class SvgParser {
                 i = i + 1;
             }
             int nameStart = i;
-            while (i < len && SvgParser.IsNameChar(xml[i] & 255)) {
+            int lastColon = -1;
+            while (i < len) {
+                int nc = xml[i] & 255;
+                if (!SvgParser.IsNameChar(nc)) {
+                    break;
+                }
+                if (nc == 58) {
+                    lastColon = i;
+                }
                 i = i + 1;
             }
             if (i <= nameStart) {
                 continue;
             }
-            string rawTag = xml.Substring(nameStart, i - nameStart).ToLower();
-            int colonIdx = rawTag.LastIndexOf(":");
-            if (colonIdx >= 0 && colonIdx + 1 < rawTag.Length) {
-                rawTag = rawTag.Substring(colonIdx + 1, rawTag.Length - colonIdx - 1);
-            }
+            int tagStart = (lastColon >= nameStart && lastColon + 1 < i) ? (lastColon + 1) : nameStart;
+            string rawTag = SvgParser.SliceLowerAscii(xml, tagStart, i - tagStart);
 
             SvgXmlToken tok = new SvgXmlToken(rawTag, isEnd, false);
             bool closed = false;
@@ -455,7 +662,7 @@ public class SvgParser {
                     i = i + 1;
                     continue;
                 }
-                string attrName = xml.Substring(aStart, i - aStart).ToLower();
+                string attrName = isEnd ? "" : SvgParser.SliceLowerAscii(xml, aStart, i - aStart);
                 while (i < len && SvgNumberScanner.IsSpace(xml[i] & 255)) {
                     i = i + 1;
                 }
@@ -470,20 +677,33 @@ public class SvgParser {
                         if (q == 34 || q == 39) {
                             i = i + 1;
                             int vStart = i;
-                            while (i < len && (xml[i] & 255) != q) {
+                            bool hasAmp = false;
+                            while (i < len) {
+                                int vc = xml[i] & 255;
+                                if (vc == q) { break; }
+                                if (vc == 38) { hasAmp = true; }
                                 i = i + 1;
                             }
-                            attrVal = SvgParser.DecodeXmlEntities(xml.Substring(vStart, i - vStart));
+                            if (!isEnd) {
+                                string rawVal = xml.Substring(vStart, i - vStart);
+                                attrVal = hasAmp ? SvgParser.DecodeXmlEntities(rawVal) : rawVal;
+                            }
                             if (i < len) {
                                 i = i + 1;
                             }
                         } else {
                             int vStart = i;
-                            while (i < len && !SvgNumberScanner.IsSpace(xml[i] & 255)
-                                && (xml[i] & 255) != 62 && (xml[i] & 255) != 47) {
+                            bool hasAmp = false;
+                            while (i < len) {
+                                int vc = xml[i] & 255;
+                                if (SvgNumberScanner.IsSpace(vc) || vc == 62 || vc == 47) { break; }
+                                if (vc == 38) { hasAmp = true; }
                                 i = i + 1;
                             }
-                            attrVal = SvgParser.DecodeXmlEntities(xml.Substring(vStart, i - vStart));
+                            if (!isEnd) {
+                                string rawVal = xml.Substring(vStart, i - vStart);
+                                attrVal = hasAmp ? SvgParser.DecodeXmlEntities(rawVal) : rawVal;
+                            }
                         }
                     }
                 }
@@ -507,179 +727,253 @@ public class SvgParser {
         return -1;
     }
 
+    private static Dictionary<string, uint> GetNamedColorMap() {
+        if (SvgParser.namedColors != null) {
+            return SvgParser.namedColors;
+        }
+        Dictionary<string, uint> m = new Dictionary<string, uint>(128);
+        m["black"] = 0x000000FFU;
+        m["white"] = 0xFFFFFFFFU;
+        m["red"] = 0xFF0000FFU;
+        m["green"] = 0x008000FFU;
+        m["blue"] = 0x0000FFFFU;
+        m["yellow"] = 0xFFFF00FFU;
+        m["cyan"] = 0x00FFFFFFU;
+        m["aqua"] = 0x00FFFFFFU;
+        m["magenta"] = 0xFF00FFFFU;
+        m["fuchsia"] = 0xFF00FFFFU;
+        m["gray"] = 0x808080FFU;
+        m["grey"] = 0x808080FFU;
+        m["silver"] = 0xC0C0C0FFU;
+        m["maroon"] = 0x800000FFU;
+        m["olive"] = 0x808000FFU;
+        m["lime"] = 0x00FF00FFU;
+        m["teal"] = 0x008080FFU;
+        m["navy"] = 0x000080FFU;
+        m["purple"] = 0x800080FFU;
+        m["orange"] = 0xFFA500FFU;
+        m["pink"] = 0xFFC0CBFFU;
+        m["brown"] = 0xA52A2AFFU;
+        m["gold"] = 0xFFD700FFU;
+        m["coral"] = 0xFF7F50FFU;
+        m["crimson"] = 0xDC143CFFU;
+        m["indigo"] = 0x4B0082FFU;
+        m["violet"] = 0xEE82EEFFU;
+        m["darkblue"] = 0x00008BFFU;
+        m["darkgreen"] = 0x006400FFU;
+        m["darkred"] = 0x8B0000FFU;
+        m["darkgray"] = 0xA9A9A9FFU;
+        m["darkgrey"] = 0xA9A9A9FFU;
+        m["lightgray"] = 0xD3D3D3FFU;
+        m["lightgrey"] = 0xD3D3D3FFU;
+        m["dimgray"] = 0x696969FFU;
+        m["dimgrey"] = 0x696969FFU;
+        m["slategray"] = 0x708090FFU;
+        m["slategrey"] = 0x708090FFU;
+        m["lightblue"] = 0xADD8E6FFU;
+        m["lightgreen"] = 0x90EE90FFU;
+        m["skyblue"] = 0x87CEEBFFU;
+        m["steelblue"] = 0x4682B4FFU;
+        m["slateblue"] = 0x6A5ACDFFU;
+        m["dodgerblue"] = 0x1E90FFFFU;
+        m["royalblue"] = 0x4169E1FFU;
+        m["cornflowerblue"] = 0x6495EDFFU;
+        m["deepskyblue"] = 0x00BFFFFFU;
+        m["tomato"] = 0xFF6347FFU;
+        m["orangered"] = 0xFF4500FFU;
+        m["darkorange"] = 0xFF8C00FFU;
+        m["goldenrod"] = 0xDAA520FFU;
+        m["khaki"] = 0xF0E68CFFU;
+        m["wheat"] = 0xF5DEB3FFU;
+        m["tan"] = 0xD2B48CFFU;
+        m["sienna"] = 0xA0522DFFU;
+        m["chocolate"] = 0xD2691EFFU;
+        m["salmon"] = 0xFA8072FFU;
+        m["hotpink"] = 0xFF69B4FFU;
+        m["deeppink"] = 0xFF1493FFU;
+        m["orchid"] = 0xDA70D6FFU;
+        m["plum"] = 0xDDA0DDFFU;
+        m["turquoise"] = 0x40E0D0FFU;
+        m["seagreen"] = 0x2E8B57FFU;
+        m["forestgreen"] = 0x228B22FFU;
+        m["yellowgreen"] = 0x9ACD32FFU;
+        m["chartreuse"] = 0x7FFF00FFU;
+        m["ivory"] = 0xFFFFF0FFU;
+        m["beige"] = 0xF5F5DCFFU;
+        m["whitesmoke"] = 0xF5F5F5FFU;
+        m["gainsboro"] = 0xDCDCDCFFU;
+        m["rebeccapurple"] = 0x663399FFU;
+        m["transparent"] = 0x00000000U;
+        SvgParser.namedColors = m;
+        return m;
+    }
+
     private static bool LookupNamedColor(string name, out uint rgba) {
         rgba = 0U;
-        if (name == "black") { rgba = 0x000000FFU; return true; }
-        if (name == "white") { rgba = 0xFFFFFFFFU; return true; }
-        if (name == "red") { rgba = 0xFF0000FFU; return true; }
-        if (name == "green") { rgba = 0x008000FFU; return true; }
-        if (name == "blue") { rgba = 0x0000FFFFU; return true; }
-        if (name == "yellow") { rgba = 0xFFFF00FFU; return true; }
-        if (name == "cyan" || name == "aqua") { rgba = 0x00FFFFFFU; return true; }
-        if (name == "magenta" || name == "fuchsia") { rgba = 0xFF00FFFFU; return true; }
-        if (name == "gray" || name == "grey") { rgba = 0x808080FFU; return true; }
-        if (name == "silver") { rgba = 0xC0C0C0FFU; return true; }
-        if (name == "maroon") { rgba = 0x800000FFU; return true; }
-        if (name == "olive") { rgba = 0x808000FFU; return true; }
-        if (name == "lime") { rgba = 0x00FF00FFU; return true; }
-        if (name == "teal") { rgba = 0x008080FFU; return true; }
-        if (name == "navy") { rgba = 0x000080FFU; return true; }
-        if (name == "purple") { rgba = 0x800080FFU; return true; }
-        if (name == "orange") { rgba = 0xFFA500FFU; return true; }
-        if (name == "pink") { rgba = 0xFFC0CBFFU; return true; }
-        if (name == "brown") { rgba = 0xA52A2AFFU; return true; }
-        if (name == "gold") { rgba = 0xFFD700FFU; return true; }
-        if (name == "coral") { rgba = 0xFF7F50FFU; return true; }
-        if (name == "crimson") { rgba = 0xDC143CFFU; return true; }
-        if (name == "indigo") { rgba = 0x4B0082FFU; return true; }
-        if (name == "violet") { rgba = 0xEE82EEFFU; return true; }
-        if (name == "darkblue") { rgba = 0x00008BFFU; return true; }
-        if (name == "darkgreen") { rgba = 0x006400FFU; return true; }
-        if (name == "darkred") { rgba = 0x8B0000FFU; return true; }
-        if (name == "darkgray" || name == "darkgrey") { rgba = 0xA9A9A9FFU; return true; }
-        if (name == "lightgray" || name == "lightgrey") { rgba = 0xD3D3D3FFU; return true; }
-        if (name == "dimgray" || name == "dimgrey") { rgba = 0x696969FFU; return true; }
-        if (name == "slategray" || name == "slategrey") { rgba = 0x708090FFU; return true; }
-        if (name == "lightblue") { rgba = 0xADD8E6FFU; return true; }
-        if (name == "lightgreen") { rgba = 0x90EE90FFU; return true; }
-        if (name == "skyblue") { rgba = 0x87CEEBFFU; return true; }
-        if (name == "steelblue") { rgba = 0x4682B4FFU; return true; }
-        if (name == "slateblue") { rgba = 0x6A5ACDFFU; return true; }
-        if (name == "dodgerblue") { rgba = 0x1E90FFFFU; return true; }
-        if (name == "royalblue") { rgba = 0x4169E1FFU; return true; }
-        if (name == "cornflowerblue") { rgba = 0x6495EDFFU; return true; }
-        if (name == "deepskyblue") { rgba = 0x00BFFFFFU; return true; }
-        if (name == "tomato") { rgba = 0xFF6347FFU; return true; }
-        if (name == "orangered") { rgba = 0xFF4500FFU; return true; }
-        if (name == "darkorange") { rgba = 0xFF8C00FFU; return true; }
-        if (name == "goldenrod") { rgba = 0xDAA520FFU; return true; }
-        if (name == "khaki") { rgba = 0xF0E68CFFU; return true; }
-        if (name == "wheat") { rgba = 0xF5DEB3FFU; return true; }
-        if (name == "tan") { rgba = 0xD2B48CFFU; return true; }
-        if (name == "sienna") { rgba = 0xA0522DFFU; return true; }
-        if (name == "chocolate") { rgba = 0xD2691EFFU; return true; }
-        if (name == "salmon") { rgba = 0xFA8072FFU; return true; }
-        if (name == "hotpink") { rgba = 0xFF69B4FFU; return true; }
-        if (name == "deeppink") { rgba = 0xFF1493FFU; return true; }
-        if (name == "orchid") { rgba = 0xDA70D6FFU; return true; }
-        if (name == "plum") { rgba = 0xDDA0DDFFU; return true; }
-        if (name == "turquoise") { rgba = 0x40E0D0FFU; return true; }
-        if (name == "seagreen") { rgba = 0x2E8B57FFU; return true; }
-        if (name == "forestgreen") { rgba = 0x228B22FFU; return true; }
-        if (name == "yellowgreen") { rgba = 0x9ACD32FFU; return true; }
-        if (name == "chartreuse") { rgba = 0x7FFF00FFU; return true; }
-        if (name == "ivory") { rgba = 0xFFFFF0FFU; return true; }
-        if (name == "beige") { rgba = 0xF5F5DCFFU; return true; }
-        if (name == "whitesmoke") { rgba = 0xF5F5F5FFU; return true; }
-        if (name == "gainsboro") { rgba = 0xDCDCDCFFU; return true; }
-        if (name == "rebeccapurple") { rgba = 0x663399FFU; return true; }
-        if (name == "transparent") { rgba = 0x00000000U; return true; }
-        return false;
+        return SvgParser.GetNamedColorMap().TryGetValue(name, out rgba);
+    }
+
+    private static bool IsAsciiTrimSpace(int c) {
+        return c == 32 || (c >= 9 && c <= 13);
     }
 
     public static bool ParseColor(string raw, out uint rgba, out bool isNone) {
         rgba = 0x000000FFU;
         isNone = false;
-        if (raw == null) {
+        if (raw == null || raw.Length == 0) {
             return false;
         }
-        string s = raw.Trim().ToLower();
-        if (s.Length == 0) {
+        int rlen = raw.Length;
+        if ((raw[0] & 255) < 128 && (raw[rlen - 1] & 255) < 128) {
+            int st = 0;
+            while (st < rlen && SvgParser.IsAsciiTrimSpace(raw[st] & 255)) { st = st + 1; }
+            int en = rlen;
+            while (en > st && SvgParser.IsAsciiTrimSpace(raw[en - 1] & 255)) { en = en - 1; }
+            int slen = en - st;
+            if (slen <= 0) {
+                return false;
+            }
+            if ((raw[st] & 255) == 35) { // '#' fast path (zero Substring/ToLower allocation)
+                int n = slen - 1;
+                if (n == 3 || n == 4) {
+                    int r = SvgParser.HexDigit(raw[st + 1] & 255);
+                    int g = SvgParser.HexDigit(raw[st + 2] & 255);
+                    int b = SvgParser.HexDigit(raw[st + 3] & 255);
+                    int a = n == 4 ? SvgParser.HexDigit(raw[st + 4] & 255) : 15;
+                    if (r < 0 || g < 0 || b < 0 || a < 0) {
+                        return false;
+                    }
+                    rgba = ((uint)(r * 17) << 24) | ((uint)(g * 17) << 16) | ((uint)(b * 17) << 8) | (uint)(a * 17);
+                    return true;
+                }
+                if (n == 6 || n == 8) {
+                    int r0 = SvgParser.HexDigit(raw[st + 1] & 255);
+                    int r1 = SvgParser.HexDigit(raw[st + 2] & 255);
+                    int g0 = SvgParser.HexDigit(raw[st + 3] & 255);
+                    int g1 = SvgParser.HexDigit(raw[st + 4] & 255);
+                    int b0 = SvgParser.HexDigit(raw[st + 5] & 255);
+                    int b1 = SvgParser.HexDigit(raw[st + 6] & 255);
+                    int a0 = n == 8 ? SvgParser.HexDigit(raw[st + 7] & 255) : 15;
+                    int a1 = n == 8 ? SvgParser.HexDigit(raw[st + 8] & 255) : 15;
+                    if (r0 < 0 || r1 < 0 || g0 < 0 || g1 < 0 || b0 < 0 || b1 < 0 || a0 < 0 || a1 < 0) {
+                        return false;
+                    }
+                    uint r = (uint)((r0 << 4) | r1);
+                    uint g = (uint)((g0 << 4) | g1);
+                    uint b = (uint)((b0 << 4) | b1);
+                    uint a = (uint)((a0 << 4) | a1);
+                    rgba = (r << 24) | (g << 16) | (b << 8) | a;
+                    return true;
+                }
+                return false;
+            }
+            string s = SvgParser.SliceLowerAscii(raw, st, slen);
+            if (s == "none") {
+                isNone = true;
+                return true;
+            }
+            if (s.StartsWith("rgb(") || s.StartsWith("rgba(")) {
+                return SvgParser.ParseRgbFunc(s, out rgba);
+            }
+            return SvgParser.LookupNamedColor(s, out rgba);
+        }
+
+        string slow = raw.Trim().ToLower();
+        if (slow.Length == 0) {
             return false;
         }
-        if (s == "none") {
+        if (slow == "none") {
             isNone = true;
             return true;
         }
-        if (s.StartsWith("#")) {
-            int n = s.Length - 1;
-            if (n == 3 || n == 4) {
-                int r = SvgParser.HexDigit(s[1] & 255);
-                int g = SvgParser.HexDigit(s[2] & 255);
-                int b = SvgParser.HexDigit(s[3] & 255);
-                int a = n == 4 ? SvgParser.HexDigit(s[4] & 255) : 15;
-                if (r < 0 || g < 0 || b < 0 || a < 0) {
-                    return false;
-                }
-                rgba = ((uint)(r * 17) << 24) | ((uint)(g * 17) << 16) | ((uint)(b * 17) << 8) | (uint)(a * 17);
-                return true;
-            }
-            if (n == 6 || n == 8) {
-                int r0 = SvgParser.HexDigit(s[1] & 255);
-                int r1 = SvgParser.HexDigit(s[2] & 255);
-                int g0 = SvgParser.HexDigit(s[3] & 255);
-                int g1 = SvgParser.HexDigit(s[4] & 255);
-                int b0 = SvgParser.HexDigit(s[5] & 255);
-                int b1 = SvgParser.HexDigit(s[6] & 255);
-                int a0 = n == 8 ? SvgParser.HexDigit(s[7] & 255) : 15;
-                int a1 = n == 8 ? SvgParser.HexDigit(s[8] & 255) : 15;
-                if (r0 < 0 || r1 < 0 || g0 < 0 || g1 < 0 || b0 < 0 || b1 < 0 || a0 < 0 || a1 < 0) {
-                    return false;
-                }
-                uint r = (uint)((r0 << 4) | r1);
-                uint g = (uint)((g0 << 4) | g1);
-                uint b = (uint)((b0 << 4) | b1);
-                uint a = (uint)((a0 << 4) | a1);
-                rgba = (r << 24) | (g << 16) | (b << 8) | a;
-                return true;
-            }
+        if (slow.StartsWith("#")) {
+            return SvgParser.ParseColor(slow, out rgba, out isNone);
+        }
+        if (slow.StartsWith("rgb(") || slow.StartsWith("rgba(")) {
+            return SvgParser.ParseRgbFunc(slow, out rgba);
+        }
+        return SvgParser.LookupNamedColor(slow, out rgba);
+    }
+
+    private static bool ParseRgbFunc(string s, out uint rgba) {
+        rgba = 0x000000FFU;
+        int lp = s.IndexOf("(");
+        int rp = s.LastIndexOf(")");
+        if (lp < 0 || rp <= lp) {
             return false;
         }
-        if (s.StartsWith("rgb(") || s.StartsWith("rgba(")) {
-            int lp = s.IndexOf("(");
-            int rp = s.LastIndexOf(")");
-            if (lp < 0 || rp <= lp) {
-                return false;
-            }
-            string inner = s.Substring(lp + 1, rp - lp - 1);
-            SvgNumberScanner sc = new SvgNumberScanner(inner);
-            double rv = 0.0;
-            double gv = 0.0;
-            double bv = 0.0;
-            if (!sc.ReadDouble(out rv)) { return false; }
-            if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
-                rv = rv * 2.55;
-                sc.Pos = sc.Pos + 1;
-            }
-            if (!sc.ReadDouble(out gv)) { return false; }
-            if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
-                gv = gv * 2.55;
-                sc.Pos = sc.Pos + 1;
-            }
-            if (!sc.ReadDouble(out bv)) { return false; }
-            if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
-                bv = bv * 2.55;
-                sc.Pos = sc.Pos + 1;
-            }
-            double av = 255.0;
-            double aRaw = 1.0;
-            if (sc.ReadDouble(out aRaw)) {
-                if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
-                    av = aRaw * 2.55;
-                } else {
-                    av = aRaw <= 1.0 ? (aRaw * 255.0) : aRaw;
-                }
-            }
-            uint r = (uint)DecodedImage.ClampByte((int)(rv + 0.5));
-            uint g = (uint)DecodedImage.ClampByte((int)(gv + 0.5));
-            uint b = (uint)DecodedImage.ClampByte((int)(bv + 0.5));
-            uint a = (uint)DecodedImage.ClampByte((int)(av + 0.5));
-            rgba = (r << 24) | (g << 16) | (b << 8) | a;
-            return true;
+        SvgNumberScanner sc = new SvgNumberScanner(s, lp + 1, rp);
+        double rv = 0.0;
+        double gv = 0.0;
+        double bv = 0.0;
+        if (!sc.ReadDouble(out rv)) { return false; }
+        if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
+            rv = rv * 2.55;
+            sc.Pos = sc.Pos + 1;
         }
-        return SvgParser.LookupNamedColor(s, out rgba);
+        if (!sc.ReadDouble(out gv)) { return false; }
+        if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
+            gv = gv * 2.55;
+            sc.Pos = sc.Pos + 1;
+        }
+        if (!sc.ReadDouble(out bv)) { return false; }
+        if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
+            bv = bv * 2.55;
+            sc.Pos = sc.Pos + 1;
+        }
+        double av = 255.0;
+        double aRaw = 1.0;
+        if (sc.ReadDouble(out aRaw)) {
+            if (sc.Pos < sc.Len && (sc.Text[sc.Pos] & 255) == 37) {
+                av = aRaw * 2.55;
+            } else {
+                av = aRaw <= 1.0 ? (aRaw * 255.0) : aRaw;
+            }
+        }
+        uint r = (uint)DecodedImage.ClampByte((int)(rv + 0.5));
+        uint g = (uint)DecodedImage.ClampByte((int)(gv + 0.5));
+        uint b = (uint)DecodedImage.ClampByte((int)(bv + 0.5));
+        uint a = (uint)DecodedImage.ClampByte((int)(av + 0.5));
+        rgba = (r << 24) | (g << 16) | (b << 8) | a;
+        return true;
     }
 
     private static double ParseLength(string raw, double defaultVal) {
-        if (raw == null) {
+        if (raw == null || raw.Length == 0) {
             return defaultVal;
         }
-        SvgNumberScanner sc = new SvgNumberScanner(raw.Trim());
+        int rlen = raw.Length;
+        int st = 0;
+        while (st < rlen && SvgParser.IsAsciiTrimSpace(raw[st] & 255)) { st = st + 1; }
+        int en = rlen;
+        while (en > st && SvgParser.IsAsciiTrimSpace(raw[en - 1] & 255)) { en = en - 1; }
+        if (st >= en) {
+            return defaultVal;
+        }
+        SvgNumberScanner sc = new SvgNumberScanner(raw, st, en);
         double v = defaultVal;
         if (!sc.ReadDouble(out v)) {
             return defaultVal;
         }
-        string unit = sc.Pos < sc.Len ? sc.Text.Substring(sc.Pos, sc.Len - sc.Pos).Trim().ToLower() : "";
+        int up = sc.Pos;
+        while (up < en && SvgParser.IsAsciiTrimSpace(raw[up] & 255)) { up = up + 1; }
+        if (up >= en) {
+            return v;
+        }
+        if (en - up == 2) {
+            int u0 = raw[up] & 255;
+            int u1 = raw[up + 1] & 255;
+            if (u0 >= 65 && u0 <= 90) { u0 = u0 + 32; }
+            if (u1 >= 65 && u1 <= 90) { u1 = u1 + 32; }
+            if (u0 == 112 && u1 == 120) { return v; } // px
+            if (u0 == 112 && u1 == 116) { return v * 1.3333333333333333; } // pt
+            if (u0 == 112 && u1 == 99) { return v * 16.0; } // pc
+            if (u0 == 109 && u1 == 109) { return v * 3.7795275590551185; } // mm
+            if (u0 == 99 && u1 == 109) { return v * 37.795275590551185; } // cm
+            if (u0 == 105 && u1 == 110) { return v * 96.0; } // in
+            return v;
+        }
+        string unit = raw.Substring(up, en - up).Trim().ToLower();
         if (unit == "pt") { return v * 1.3333333333333333; }
         if (unit == "pc") { return v * 16.0; }
         if (unit == "mm") { return v * 3.7795275590551185; }
@@ -715,7 +1009,7 @@ public class SvgParser {
                 i = i + 1;
                 continue;
             }
-            string fn = expr.Substring(nameStart, i - nameStart).ToLower();
+            string fn = SvgParser.SliceLowerAscii(expr, nameStart, i - nameStart);
             while (i < len && SvgNumberScanner.IsSpace(expr[i] & 255)) {
                 i = i + 1;
             }
@@ -726,34 +1020,41 @@ public class SvgParser {
             if (closeIdx < 0) {
                 break;
             }
-            string argsText = expr.Substring(i + 1, closeIdx - i - 1);
+            SvgNumberScanner sc = new SvgNumberScanner(expr, i + 1, closeIdx);
             i = closeIdx + 1;
 
-            SvgNumberScanner sc = new SvgNumberScanner(argsText);
-            List<double> nums = new List<double>();
+            double n0 = 0.0; double n1 = 0.0; double n2 = 0.0;
+            double n3 = 0.0; double n4 = 0.0; double n5 = 0.0;
+            int nCount = 0;
             double nv = 0.0;
             while (sc.ReadDouble(out nv)) {
-                nums.Add(nv);
+                if (nCount == 0) { n0 = nv; }
+                else if (nCount == 1) { n1 = nv; }
+                else if (nCount == 2) { n2 = nv; }
+                else if (nCount == 3) { n3 = nv; }
+                else if (nCount == 4) { n4 = nv; }
+                else if (nCount == 5) { n5 = nv; }
+                nCount = nCount + 1;
             }
 
             SvgMatrix m = SvgMatrix.Identity();
-            if (fn == "matrix" && nums.Count >= 6) {
-                m = new SvgMatrix(nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]);
-            } else if (fn == "translate" && nums.Count >= 1) {
-                double tx = nums[0];
-                double ty = nums.Count >= 2 ? nums[1] : 0.0;
+            if (fn == "matrix" && nCount >= 6) {
+                m = new SvgMatrix(n0, n1, n2, n3, n4, n5);
+            } else if (fn == "translate" && nCount >= 1) {
+                double tx = n0;
+                double ty = nCount >= 2 ? n1 : 0.0;
                 m = new SvgMatrix(1.0, 0.0, 0.0, 1.0, tx, ty);
-            } else if (fn == "scale" && nums.Count >= 1) {
-                double sx = nums[0];
-                double sy = nums.Count >= 2 ? nums[1] : sx;
+            } else if (fn == "scale" && nCount >= 1) {
+                double sx = n0;
+                double sy = nCount >= 2 ? n1 : sx;
                 m = new SvgMatrix(sx, 0.0, 0.0, sy, 0.0, 0.0);
-            } else if (fn == "rotate" && nums.Count >= 1) {
-                double rad = nums[0] * SvgParser.Pi / 180.0;
+            } else if (fn == "rotate" && nCount >= 1) {
+                double rad = n0 * SvgParser.Pi / 180.0;
                 double co = Math.Cos(rad);
                 double si = Math.Sin(rad);
-                if (nums.Count >= 3) {
-                    double cx = nums[1];
-                    double cy = nums[2];
+                if (nCount >= 3) {
+                    double cx = n1;
+                    double cy = n2;
                     SvgMatrix t1 = new SvgMatrix(1.0, 0.0, 0.0, 1.0, cx, cy);
                     SvgMatrix rot = new SvgMatrix(co, si, -si, co, 0.0, 0.0);
                     SvgMatrix t2 = new SvgMatrix(1.0, 0.0, 0.0, 1.0, -cx, -cy);
@@ -761,16 +1062,28 @@ public class SvgParser {
                 } else {
                     m = new SvgMatrix(co, si, -si, co, 0.0, 0.0);
                 }
-            } else if (fn == "skewx" && nums.Count >= 1) {
-                double t = Math.Tan(nums[0] * SvgParser.Pi / 180.0);
+            } else if (fn == "skewx" && nCount >= 1) {
+                double t = Math.Tan(n0 * SvgParser.Pi / 180.0);
                 m = new SvgMatrix(1.0, 0.0, t, 1.0, 0.0, 0.0);
-            } else if (fn == "skewy" && nums.Count >= 1) {
-                double t = Math.Tan(nums[0] * SvgParser.Pi / 180.0);
+            } else if (fn == "skewy" && nCount >= 1) {
+                double t = Math.Tan(n0 * SvgParser.Pi / 180.0);
                 m = new SvgMatrix(1.0, t, 0.0, 1.0, 0.0, 0.0);
             }
             result = result.Multiply(m);
         }
         return result;
+    }
+
+    private static string TrimLowerAscii(string val) {
+        if (val == null || val.Length == 0) {
+            return "";
+        }
+        int len = val.Length;
+        int st = 0;
+        while (st < len && SvgParser.IsAsciiTrimSpace(val[st] & 255)) { st = st + 1; }
+        int en = len;
+        while (en > st && SvgParser.IsAsciiTrimSpace(val[en - 1] & 255)) { en = en - 1; }
+        return SvgParser.SliceLowerAscii(val, st, en - st);
     }
 
     private static void ApplyStyleProp(SvgStyle st, string key, string val) {
@@ -786,7 +1099,7 @@ public class SvgParser {
         } else if (key == "fill-opacity") {
             st.FillOpacity = SvgParser.Clamp01(SvgParser.ParseLength(val, 1.0));
         } else if (key == "fill-rule") {
-            string low = val.Trim().ToLower();
+            string low = SvgParser.TrimLowerAscii(val);
             st.FillRuleEvenOdd = (low == "evenodd");
         } else if (key == "stroke") {
             uint rgba = 0U;
@@ -803,23 +1116,23 @@ public class SvgParser {
             double sw = SvgParser.ParseLength(val, 1.0);
             st.StrokeWidth = sw >= 0.0 ? sw : 0.0;
         } else if (key == "stroke-linecap") {
-            string cap = val.Trim().ToLower();
+            string cap = SvgParser.TrimLowerAscii(val);
             if (cap == "round") { st.StrokeLineCap = 1; }
             else if (cap == "square") { st.StrokeLineCap = 2; }
             else if (cap == "butt") { st.StrokeLineCap = 0; }
         } else if (key == "stroke-linejoin") {
-            string jn = val.Trim().ToLower();
+            string jn = SvgParser.TrimLowerAscii(val);
             if (jn == "round") { st.StrokeLineJoin = 1; }
             else if (jn == "bevel") { st.StrokeLineJoin = 2; }
             else if (jn == "miter") { st.StrokeLineJoin = 0; }
         } else if (key == "opacity") {
             st.Opacity = st.Opacity * SvgParser.Clamp01(SvgParser.ParseLength(val, 1.0));
         } else if (key == "display") {
-            if (val.Trim().ToLower() == "none") {
+            if (SvgParser.TrimLowerAscii(val) == "none") {
                 st.Visible = false;
             }
         } else if (key == "visibility") {
-            string low = val.Trim().ToLower();
+            string low = SvgParser.TrimLowerAscii(val);
             if (low == "hidden" || low == "collapse") {
                 st.Visible = false;
             } else if (low == "visible") {
@@ -829,29 +1142,47 @@ public class SvgParser {
     }
 
     private static void ApplyElementAttributes(SvgStyle st, SvgXmlToken tok) {
+        if (tok.Attrs == null) {
+            return;
+        }
         string tr = tok.GetAttr("transform");
         if (tr != null && tr.Length > 0) {
             st.Transform = st.Transform.Multiply(SvgParser.ParseTransform(tr));
         }
         int n = tok.Attrs.Count;
+        string styleAttr = null;
         for (int i = 0; i < n; i = i + 1) {
             SvgXmlAttr a = tok.Attrs[i];
-            if (a.Name != "style" && a.Name != "transform") {
+            if (a.Name == "style") {
+                styleAttr = a.Value;
+            } else if (a.Name != "transform") {
                 SvgParser.ApplyStyleProp(st, a.Name, a.Value);
             }
         }
         // Inline style overrides presentation attributes.
-        string styleAttr = tok.GetAttr("style");
         if (styleAttr != null && styleAttr.Length > 0) {
-            List<string> decls = styleAttr.Split(";");
-            for (int i = 0; i < decls.Count; i = i + 1) {
-                string d = decls[i];
-                int colon = d.IndexOf(":");
-                if (colon > 0 && colon + 1 < d.Length) {
-                    string k = d.Substring(0, colon).Trim().ToLower();
-                    string v = d.Substring(colon + 1, d.Length - colon - 1).Trim();
-                    SvgParser.ApplyStyleProp(st, k, v);
+            int slen = styleAttr.Length;
+            int pos = 0;
+            while (pos < slen) {
+                int semi = styleAttr.IndexOf(";", pos);
+                int end = semi >= 0 ? semi : slen;
+                int colon = styleAttr.IndexOf(":", pos);
+                if (colon > pos && colon + 1 < end) {
+                    int ks = pos;
+                    while (ks < colon && SvgParser.IsAsciiTrimSpace(styleAttr[ks] & 255)) { ks = ks + 1; }
+                    int ke = colon;
+                    while (ke > ks && SvgParser.IsAsciiTrimSpace(styleAttr[ke - 1] & 255)) { ke = ke - 1; }
+                    int vs = colon + 1;
+                    while (vs < end && SvgParser.IsAsciiTrimSpace(styleAttr[vs] & 255)) { vs = vs + 1; }
+                    int ve = end;
+                    while (ve > vs && SvgParser.IsAsciiTrimSpace(styleAttr[ve - 1] & 255)) { ve = ve - 1; }
+                    if (ke > ks) {
+                        string k = SvgParser.SliceLowerAscii(styleAttr, ks, ke - ks);
+                        string v = ve > vs ? styleAttr.Substring(vs, ve - vs) : "";
+                        SvgParser.ApplyStyleProp(st, k, v);
+                    }
                 }
+                pos = end + 1;
             }
         }
     }
@@ -1086,7 +1417,7 @@ public class SvgParser {
                     x = cx + x;
                     y = cy + y;
                 }
-                cur = new SvgSubpath();
+                cur = new SvgSubpath(16);
                 paths.Add(cur);
                 cur.AddPoint(m.TransformX(x, y), m.TransformY(x, y));
                 cx = x; cy = y;
@@ -1101,7 +1432,7 @@ public class SvgParser {
                 double y = 0.0;
                 if (!sc.ReadDouble(out x) || !sc.ReadDouble(out y)) { break; }
                 if (cmd == 108) { x = cx + x; y = cy + y; }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 cur.AddPoint(m.TransformX(x, y), m.TransformY(x, y));
                 cx = x; cy = y;
                 lastCtrlX = cx; lastCtrlY = cy;
@@ -1111,7 +1442,7 @@ public class SvgParser {
                 double x = 0.0;
                 if (!sc.ReadDouble(out x)) { break; }
                 if (cmd == 104) { x = cx + x; }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 cur.AddPoint(m.TransformX(x, cy), m.TransformY(x, cy));
                 cx = x;
                 lastCtrlX = cx; lastCtrlY = cy;
@@ -1121,7 +1452,7 @@ public class SvgParser {
                 double y = 0.0;
                 if (!sc.ReadDouble(out y)) { break; }
                 if (cmd == 118) { y = cy + y; }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 cur.AddPoint(m.TransformX(cx, y), m.TransformY(cx, y));
                 cy = y;
                 lastCtrlX = cx; lastCtrlY = cy;
@@ -1139,7 +1470,7 @@ public class SvgParser {
                     x2 = cx + x2; y2 = cy + y2;
                     x = cx + x; y = cy + y;
                 }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 SvgParser.AddCubicTransformed(cur, m, cx, cy, x1, y1, x2, y2, x, y);
                 lastCtrlX = x2; lastCtrlY = y2;
                 cx = x; cy = y;
@@ -1157,7 +1488,7 @@ public class SvgParser {
                 bool reflect = prevCmd == 67 || prevCmd == 99 || prevCmd == 83 || prevCmd == 115;
                 double x1 = reflect ? (2.0 * cx - lastCtrlX) : cx;
                 double y1 = reflect ? (2.0 * cy - lastCtrlY) : cy;
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 SvgParser.AddCubicTransformed(cur, m, cx, cy, x1, y1, x2, y2, x, y);
                 lastCtrlX = x2; lastCtrlY = y2;
                 cx = x; cy = y;
@@ -1172,7 +1503,7 @@ public class SvgParser {
                     qx = cx + qx; qy = cy + qy;
                     x = cx + x; y = cy + y;
                 }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 SvgParser.AddQuadTransformed(cur, m, cx, cy, qx, qy, x, y);
                 lastQuadX = qx; lastQuadY = qy;
                 cx = x; cy = y;
@@ -1185,7 +1516,7 @@ public class SvgParser {
                 bool reflect = prevCmd == 81 || prevCmd == 113 || prevCmd == 84 || prevCmd == 116;
                 double qx = reflect ? (2.0 * cx - lastQuadX) : cx;
                 double qy = reflect ? (2.0 * cy - lastQuadY) : cy;
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 SvgParser.AddQuadTransformed(cur, m, cx, cy, qx, qy, x, y);
                 lastQuadX = qx; lastQuadY = qy;
                 cx = x; cy = y;
@@ -1201,7 +1532,7 @@ public class SvgParser {
                     || !sc.ReadArcFlag(out largeArc) || !sc.ReadArcFlag(out sweep)
                     || !sc.ReadDouble(out x) || !sc.ReadDouble(out y)) { break; }
                 if (cmd == 97) { x = cx + x; y = cy + y; }
-                if (cur == null) { cur = new SvgSubpath(); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
+                if (cur == null) { cur = new SvgSubpath(16); paths.Add(cur); cur.AddPoint(m.TransformX(cx, cy), m.TransformY(cx, cy)); }
                 SvgParser.AddArcTransformed(cur, m, cx, cy, rx, ry, rot, largeArc, sweep, x, y);
                 cx = x; cy = y;
                 lastCtrlX = cx; lastCtrlY = cy;
@@ -1227,7 +1558,7 @@ public class SvgParser {
     // ---- Basic SVG Shapes ----
 
     private static List<SvgSubpath> BuildRect(SvgXmlToken tok, SvgMatrix m) {
-        List<SvgSubpath> list = new List<SvgSubpath>();
+        List<SvgSubpath> list = new List<SvgSubpath>(1);
         double x = SvgParser.ParseLength(tok.GetAttr("x"), 0.0);
         double y = SvgParser.ParseLength(tok.GetAttr("y"), 0.0);
         double w = SvgParser.ParseLength(tok.GetAttr("width"), 0.0);
@@ -1245,9 +1576,10 @@ public class SvgParser {
         if (rx > w * 0.5) { rx = w * 0.5; }
         if (ry > h * 0.5) { ry = h * 0.5; }
 
-        SvgSubpath sp = new SvgSubpath();
+        bool straight = rx <= 1e-6 || ry <= 1e-6;
+        SvgSubpath sp = new SvgSubpath(straight ? 4 : 36);
         sp.Closed = true;
-        if (rx <= 1e-6 || ry <= 1e-6) {
+        if (straight) {
             sp.AddPoint(m.TransformX(x, y), m.TransformY(x, y));
             sp.AddPoint(m.TransformX(x + w, y), m.TransformY(x + w, y));
             sp.AddPoint(m.TransformX(x + w, y + h), m.TransformY(x + w, y + h));
@@ -1270,13 +1602,13 @@ public class SvgParser {
     }
 
     private static List<SvgSubpath> BuildEllipse(double cx, double cy, double rx, double ry, SvgMatrix m) {
-        List<SvgSubpath> list = new List<SvgSubpath>();
+        List<SvgSubpath> list = new List<SvgSubpath>(1);
         if (rx <= 0.0 || ry <= 0.0) {
             return list;
         }
         double kx = rx * SvgParser.Kappa;
         double ky = ry * SvgParser.Kappa;
-        SvgSubpath sp = new SvgSubpath();
+        SvgSubpath sp = new SvgSubpath(48);
         sp.Closed = true;
         sp.AddPoint(m.TransformX(cx + rx, cy), m.TransformY(cx + rx, cy));
         SvgParser.AddCubicTransformed(sp, m, cx + rx, cy, cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry);
@@ -1288,12 +1620,12 @@ public class SvgParser {
     }
 
     private static List<SvgSubpath> BuildLine(SvgXmlToken tok, SvgMatrix m) {
-        List<SvgSubpath> list = new List<SvgSubpath>();
+        List<SvgSubpath> list = new List<SvgSubpath>(1);
         double x1 = SvgParser.ParseLength(tok.GetAttr("x1"), 0.0);
         double y1 = SvgParser.ParseLength(tok.GetAttr("y1"), 0.0);
         double x2 = SvgParser.ParseLength(tok.GetAttr("x2"), 0.0);
         double y2 = SvgParser.ParseLength(tok.GetAttr("y2"), 0.0);
-        SvgSubpath sp = new SvgSubpath();
+        SvgSubpath sp = new SvgSubpath(2);
         sp.Closed = false;
         sp.AddPoint(m.TransformX(x1, y1), m.TransformY(x1, y1));
         sp.AddPoint(m.TransformX(x2, y2), m.TransformY(x2, y2));
@@ -1302,12 +1634,12 @@ public class SvgParser {
     }
 
     private static List<SvgSubpath> BuildPoly(string pointsAttr, bool closed, SvgMatrix m) {
-        List<SvgSubpath> list = new List<SvgSubpath>();
+        List<SvgSubpath> list = new List<SvgSubpath>(1);
         if (pointsAttr == null || pointsAttr.Length == 0) {
             return list;
         }
         SvgNumberScanner sc = new SvgNumberScanner(pointsAttr);
-        SvgSubpath sp = new SvgSubpath();
+        SvgSubpath sp = new SvgSubpath(16);
         sp.Closed = closed;
         double px = 0.0;
         double py = 0.0;
@@ -1322,24 +1654,158 @@ public class SvgParser {
 
     // ---- Stroke Expansion to Filled Polygons ----
 
+    private static void EnsureDiskTables() {
+        if (SvgParser.diskCos14 != null) {
+            return;
+        }
+        double[] c14 = new double[14];
+        double[] s14 = new double[14];
+        for (int k = 0; k < 14; k = k + 1) {
+            double ang = (2.0 * SvgParser.Pi * (double)k) / 14.0;
+            c14[k] = Math.Cos(ang);
+            s14[k] = Math.Sin(ang);
+        }
+        double[] c20 = new double[20];
+        double[] s20 = new double[20];
+        for (int k = 0; k < 20; k = k + 1) {
+            double ang = (2.0 * SvgParser.Pi * (double)k) / 20.0;
+            c20[k] = Math.Cos(ang);
+            s20[k] = Math.Sin(ang);
+        }
+        SvgParser.diskCos14 = c14;
+        SvgParser.diskSin14 = s14;
+        SvgParser.diskCos20 = c20;
+        SvgParser.diskSin20 = s20;
+    }
+
+    private static void EmitRoundDiskEdges(SvgRasterScratch scratch, double cx, double cy, double radius, ref double minY, ref double maxY) {
+        if (radius <= 0.05) { return; }
+        SvgParser.EnsureDiskTables();
+        bool use20 = radius >= 2.0;
+        int steps = use20 ? 20 : 14;
+        double[] cosTbl = use20 ? SvgParser.diskCos20 : SvgParser.diskCos14;
+        double[] sinTbl = use20 ? SvgParser.diskSin20 : SvgParser.diskSin14;
+        scratch.PolyReset();
+        for (int k = 0; k < steps; k = k + 1) {
+            scratch.PolyAddPoint(cx + cosTbl[k] * radius, cy + sinTbl[k] * radius);
+        }
+        scratch.PolyFlushEdges(ref minY, ref maxY);
+    }
+
+    private static void EmitStrokeEdges(
+        SvgRasterScratch scratch,
+        List<SvgSubpath> srcPaths,
+        double halfWidth,
+        int lineCap,
+        double initMinY,
+        out double outMinY,
+        out double outMaxY
+    ) {
+        double minY = initMinY;
+        double maxY = 0.0;
+        if (halfWidth <= 0.05) {
+            outMinY = minY;
+            outMaxY = maxY;
+            return;
+        }
+        for (int p = 0; p < srcPaths.Count; p = p + 1) {
+            SvgSubpath sp = srcPaths[p];
+            int n = sp.Xs.Count;
+            if (n < 2) {
+                if (n == 1 && lineCap == 1) {
+                    SvgParser.EmitRoundDiskEdges(scratch, sp.Xs[0], sp.Ys[0], halfWidth, ref minY, ref maxY);
+                }
+                continue;
+            }
+            int segCount = sp.Closed ? n : (n - 1);
+            bool hasFirstDir = false;
+            double firstUx = 0.0; double firstUy = 0.0;
+            double lastUx = 0.0; double lastUy = 0.0;
+            for (int i = 0; i < segCount; i = i + 1) {
+                int j = (i + 1) < n ? (i + 1) : 0;
+                double x0 = sp.Xs[i];
+                double y0 = sp.Ys[i];
+                double x1 = sp.Xs[j];
+                double y1 = sp.Ys[j];
+                double dx = x1 - x0;
+                double dy = y1 - y0;
+                double segLen = Math.Sqrt(dx * dx + dy * dy);
+                if (segLen < 1e-6) {
+                    continue;
+                }
+                double ux = dx / segLen;
+                double uy = dy / segLen;
+                if (!hasFirstDir) {
+                    firstUx = ux; firstUy = uy;
+                    hasFirstDir = true;
+                }
+                lastUx = ux; lastUy = uy;
+                double nx = -uy * halfWidth;
+                double ny = ux * halfWidth;
+                scratch.PolyReset();
+                scratch.PolyAddPoint(x0 - nx, y0 - ny);
+                scratch.PolyAddPoint(x1 - nx, y1 - ny);
+                scratch.PolyAddPoint(x1 + nx, y1 + ny);
+                scratch.PolyAddPoint(x0 + nx, y0 + ny);
+                scratch.PolyFlushEdges(ref minY, ref maxY);
+
+                if (sp.Closed || i > 0) {
+                    SvgParser.EmitRoundDiskEdges(scratch, x0, y0, halfWidth, ref minY, ref maxY);
+                }
+            }
+            if (!sp.Closed && hasFirstDir) {
+                if (lineCap == 1) {
+                    SvgParser.EmitRoundDiskEdges(scratch, sp.Xs[0], sp.Ys[0], halfWidth, ref minY, ref maxY);
+                    SvgParser.EmitRoundDiskEdges(scratch, sp.Xs[n - 1], sp.Ys[n - 1], halfWidth, ref minY, ref maxY);
+                } else if (lineCap == 2) {
+                    double sx0 = sp.Xs[0]; double sy0 = sp.Ys[0];
+                    double snx = -firstUy * halfWidth; double sny = firstUx * halfWidth;
+                    scratch.PolyReset();
+                    scratch.PolyAddPoint(sx0 - firstUx * halfWidth - snx, sy0 - firstUy * halfWidth - sny);
+                    scratch.PolyAddPoint(sx0 - snx, sy0 - sny);
+                    scratch.PolyAddPoint(sx0 + snx, sy0 + sny);
+                    scratch.PolyAddPoint(sx0 - firstUx * halfWidth + snx, sy0 - firstUy * halfWidth + sny);
+                    scratch.PolyFlushEdges(ref minY, ref maxY);
+
+                    double ex1 = sp.Xs[n - 1]; double ey1 = sp.Ys[n - 1];
+                    double enx = -lastUy * halfWidth; double eny = lastUx * halfWidth;
+                    scratch.PolyReset();
+                    scratch.PolyAddPoint(ex1 - enx, ey1 - eny);
+                    scratch.PolyAddPoint(ex1 + lastUx * halfWidth - enx, ey1 + lastUy * halfWidth - eny);
+                    scratch.PolyAddPoint(ex1 + lastUx * halfWidth + enx, ey1 + lastUy * halfWidth + eny);
+                    scratch.PolyAddPoint(ex1 + enx, ey1 + eny);
+                    scratch.PolyFlushEdges(ref minY, ref maxY);
+                }
+            }
+        }
+        outMinY = minY;
+        outMaxY = maxY;
+    }
+
     private static void AddRoundDisk(List<SvgSubpath> dst, double cx, double cy, double radius) {
         if (radius <= 0.05) { return; }
-        int steps = radius >= 2.0 ? 20 : 14;
-        SvgSubpath disk = new SvgSubpath();
+        SvgParser.EnsureDiskTables();
+        bool use20 = radius >= 2.0;
+        int steps = use20 ? 20 : 14;
+        double[] cosTbl = use20 ? SvgParser.diskCos20 : SvgParser.diskCos14;
+        double[] sinTbl = use20 ? SvgParser.diskSin20 : SvgParser.diskSin14;
+        SvgSubpath disk = new SvgSubpath(steps);
         disk.Closed = true;
-        // Clockwise in screen Y-down (positive winding) to match stroke quads under nonzero fill rule.
         for (int k = 0; k < steps; k = k + 1) {
-            double ang = (2.0 * SvgParser.Pi * (double)k) / (double)steps;
-            disk.AddPoint(cx + Math.Cos(ang) * radius, cy + Math.Sin(ang) * radius);
+            disk.AddPoint(cx + cosTbl[k] * radius, cy + sinTbl[k] * radius);
         }
         dst.Add(disk);
     }
 
     private static List<SvgSubpath> ExpandStroke(List<SvgSubpath> srcPaths, double halfWidth, int lineCap, int lineJoin) {
-        List<SvgSubpath> quads = new List<SvgSubpath>();
         if (halfWidth <= 0.05) {
-            return quads;
+            return new List<SvgSubpath>();
         }
+        int estQuads = 4;
+        for (int p = 0; p < srcPaths.Count; p = p + 1) {
+            estQuads = estQuads + srcPaths[p].Xs.Count * 2 + 2;
+        }
+        List<SvgSubpath> quads = new List<SvgSubpath>(estQuads);
         for (int p = 0; p < srcPaths.Count; p = p + 1) {
             SvgSubpath sp = srcPaths[p];
             int n = sp.Xs.Count;
@@ -1354,7 +1820,7 @@ public class SvgParser {
             double firstUx = 0.0; double firstUy = 0.0;
             double lastUx = 0.0; double lastUy = 0.0;
             for (int i = 0; i < segCount; i = i + 1) {
-                int j = (i + 1) % n;
+                int j = (i + 1) < n ? (i + 1) : 0;
                 double x0 = sp.Xs[i];
                 double y0 = sp.Ys[i];
                 double x1 = sp.Xs[j];
@@ -1376,7 +1842,7 @@ public class SvgParser {
                 double ny = ux * halfWidth;
                 // Clockwise in screen Y-down (positive winding) so quads + join/cap disks union cleanly
                 // under nonzero winding without cancelling each other at corners.
-                SvgSubpath q = new SvgSubpath();
+                SvgSubpath q = new SvgSubpath(4);
                 q.Closed = true;
                 q.AddPoint(x0 - nx, y0 - ny);
                 q.AddPoint(x1 - nx, y1 - ny);
@@ -1395,7 +1861,7 @@ public class SvgParser {
                 } else if (lineCap == 2) {
                     double sx0 = sp.Xs[0]; double sy0 = sp.Ys[0];
                     double snx = -firstUy * halfWidth; double sny = firstUx * halfWidth;
-                    SvgSubpath c0 = new SvgSubpath();
+                    SvgSubpath c0 = new SvgSubpath(4);
                     c0.Closed = true;
                     c0.AddPoint(sx0 - firstUx * halfWidth - snx, sy0 - firstUy * halfWidth - sny);
                     c0.AddPoint(sx0 - snx, sy0 - sny);
@@ -1405,7 +1871,7 @@ public class SvgParser {
 
                     double ex1 = sp.Xs[n - 1]; double ey1 = sp.Ys[n - 1];
                     double enx = -lastUy * halfWidth; double eny = lastUx * halfWidth;
-                    SvgSubpath c1 = new SvgSubpath();
+                    SvgSubpath c1 = new SvgSubpath(4);
                     c1.Closed = true;
                     c1.AddPoint(ex1 - enx, ey1 - eny);
                     c1.AddPoint(ex1 + lastUx * halfWidth - enx, ey1 + lastUy * halfWidth - eny);
@@ -1420,20 +1886,9 @@ public class SvgParser {
 
     // ---- Analytic Horizontal x 16x Vertical Anti-Aliased Scanline Rasterizer ----
 
-    private static void AddDirectedEdge(List<SvgEdge> edges, double x0, double y0, double x1, double y1) {
-        double dy = y1 - y0;
-        if (Math.Abs(dy) < 1e-9) {
-            return;
-        }
-        if (dy > 0.0) {
-            edges.Add(new SvgEdge(x0, y0, x1, y1, 1));
-        } else {
-            edges.Add(new SvgEdge(x1, y1, x0, y0, -1));
-        }
-    }
-
     private static void RasterizeSubpaths(
         DecodedImage img,
+        SvgRasterScratch scratch,
         List<SvgSubpath> subpaths,
         uint rgba,
         double opacity,
@@ -1450,7 +1905,7 @@ public class SvgParser {
         byte sg = (byte)((rgba >> 16) & 255U);
         byte sb = (byte)((rgba >> 8) & 255U);
 
-        List<SvgEdge> edges = new List<SvgEdge>();
+        scratch.ResetEdges();
         double minY = (double)img.Height;
         double maxY = 0.0;
         for (int p = 0; p < subpaths.Count; p = p + 1) {
@@ -1459,18 +1914,67 @@ public class SvgParser {
             if (n < 2) {
                 continue;
             }
-            for (int i = 0; i < n; i = i + 1) {
-                double yv = sp.Ys[i];
-                if (yv < minY) { minY = yv; }
-                if (yv > maxY) { maxY = yv; }
-            }
-            for (int i = 0; i < n - 1; i = i + 1) {
-                SvgParser.AddDirectedEdge(edges, sp.Xs[i], sp.Ys[i], sp.Xs[i + 1], sp.Ys[i + 1]);
+            List<double> spXs = sp.Xs;
+            List<double> spYs = sp.Ys;
+            double prevX = spXs[0];
+            double prevY = spYs[0];
+            if (prevY < minY) { minY = prevY; }
+            if (prevY > maxY) { maxY = prevY; }
+            for (int i = 1; i < n; i = i + 1) {
+                double curX = spXs[i];
+                double curY = spYs[i];
+                if (curY < minY) { minY = curY; }
+                if (curY > maxY) { maxY = curY; }
+                scratch.AddDirectedEdge(prevX, prevY, curX, curY);
+                prevX = curX;
+                prevY = curY;
             }
             // Fill always closes open subpaths back to start vertex per SVG spec.
-            SvgParser.AddDirectedEdge(edges, sp.Xs[n - 1], sp.Ys[n - 1], sp.Xs[0], sp.Ys[0]);
+            scratch.AddDirectedEdge(prevX, prevY, spXs[0], spYs[0]);
         }
-        if (edges.Count == 0) {
+        SvgParser.RasterizePreparedEdges(img, scratch, minY, maxY, sr, sg, sb, baseAlpha, evenOdd);
+    }
+
+    private static void RasterizeStrokedSubpaths(
+        DecodedImage img,
+        SvgRasterScratch scratch,
+        List<SvgSubpath> shapes,
+        double halfW,
+        int lineCap,
+        uint rgba,
+        double opacity
+    ) {
+        int baseAlpha = (int)((double)(rgba & 255U) * opacity + 0.5);
+        if (baseAlpha <= 0 || shapes.Count == 0 || halfW <= 0.05) {
+            return;
+        }
+        if (baseAlpha > 255) {
+            baseAlpha = 255;
+        }
+        byte sr = (byte)((rgba >> 24) & 255U);
+        byte sg = (byte)((rgba >> 16) & 255U);
+        byte sb = (byte)((rgba >> 8) & 255U);
+
+        scratch.ResetEdges();
+        double minY = 0.0;
+        double maxY = 0.0;
+        SvgParser.EmitStrokeEdges(scratch, shapes, halfW, lineCap, (double)img.Height, out minY, out maxY);
+        SvgParser.RasterizePreparedEdges(img, scratch, minY, maxY, sr, sg, sb, baseAlpha, false);
+    }
+
+    private static void RasterizePreparedEdges(
+        DecodedImage img,
+        SvgRasterScratch scratch,
+        double minY,
+        double maxY,
+        byte sr,
+        byte sg,
+        byte sb,
+        int baseAlpha,
+        bool evenOdd
+    ) {
+        int edgeCount = scratch.EdgeCount;
+        if (edgeCount == 0) {
             return;
         }
 
@@ -1483,60 +1987,111 @@ public class SvgParser {
         }
 
         int w = img.Width;
-        int edgeCount = edges.Count;
-        double[] rowCov = new double[w];
-        double[] xs = new double[edgeCount];
-        int[] dirs = new int[edgeCount];
+        int rowSpan = yEnd - yStart + 1;
+        scratch.EnsureScanBuffers(edgeCount, rowSpan);
 
-        // Large map outlines have thousands of edges but only a few cross each row.
-        // Bucket edges by their first visible row and keep the active list across
-        // rows. Links are one-based so zero-initialized entries terminate a list.
-        // Small icons keep the direct loop with no extra arrays.
-        int[] first = null;
-        int[] next = null;
+        double[] eX0 = scratch.EX0;
+        double[] eY0 = scratch.EY0;
+        double[] eY1 = scratch.EY1;
+        double[] eInvSlope = scratch.EInvSlope;
+        int[] eDir = scratch.EDir;
+        double[] rowCov = scratch.RowCov;
+        double[] xs = scratch.Xs;
+        int[] dirs = scratch.Dirs;
+        double[] rowEX0 = scratch.RowEX0;
+        double[] rowEY0 = scratch.RowEY0;
+        double[] rowEY1 = scratch.RowEY1;
+        double[] rowESlope = scratch.RowESlope;
+        int[] rowEDir = scratch.RowEDir;
+
+        // Bucket edges by their first visible row when edgeCount >= 32 and yEnd > yStart.
+        bool useBuckets = edgeCount >= 32 && yEnd > yStart;
+        int[] first = useBuckets ? scratch.First : null;
+        int[] next = useBuckets ? scratch.Next : null;
         int active = 0;
-        if (edgeCount >= 32 && yEnd > yStart) {
-            first = new int[yEnd - yStart + 1];
-            next = new int[edgeCount + 1];
+        if (useBuckets) {
             for (int i = 0; i < edgeCount; i = i + 1) {
-                SvgEdge edge = edges[i];
-                if (edge.Y1 <= yStart || edge.Y0 >= yEnd + 1) { continue; }
-                int row = edge.Y0 <= yStart ? 0 : (int)Math.Floor(edge.Y0) - yStart;
+                double ey1 = eY1[i];
+                double ey0 = eY0[i];
+                if (ey1 <= (double)yStart || ey0 >= (double)(yEnd + 1)) {
+                    next[i + 1] = 0;
+                    continue;
+                }
+                int row = ey0 <= (double)yStart ? 0 : (int)Math.Floor(ey0) - yStart;
                 next[i + 1] = first[row];
                 first[row] = i + 1;
             }
         }
 
+        byte[] pxBuf = img.Pixels;
+        bool straightImg = !img.IsPremultiplied;
+        int srInt = (int)sr;
+        int sgInt = (int)sg;
+        int sbInt = (int)sb;
+
         for (int y = yStart; y <= yEnd; y = y + 1) {
-            if (first != null && next != null) {
+            double yd = (double)y;
+            double ydNext = yd + 1.0;
+            int rowEdgeCount = 0;
+            if (useBuckets) {
                 int prev = 0;
                 int id = active;
                 while (id != 0) {
-                    if (edges[id - 1].Y1 <= y) {
+                    int ei = id - 1;
+                    if (eY1[ei] <= yd) {
                         if (prev == 0) { active = next[id]; }
                         else { next[prev] = next[id]; }
-                    } else { prev = id; }
+                    } else {
+                        prev = id;
+                    }
                     id = next[id];
                 }
                 id = first[y - yStart];
                 if (prev == 0) { active = id; }
                 else { next[prev] = id; }
                 if (active == 0) { continue; }
+                int cur = active;
+                while (cur != 0) {
+                    int ei = cur - 1;
+                    cur = next[cur];
+                    double ey0 = eY0[ei];
+                    double ey1 = eY1[ei];
+                    if (ey1 > yd && ey0 < ydNext) {
+                        rowEX0[rowEdgeCount] = eX0[ei];
+                        rowEY0[rowEdgeCount] = ey0;
+                        rowEY1[rowEdgeCount] = ey1;
+                        rowESlope[rowEdgeCount] = eInvSlope[ei];
+                        rowEDir[rowEdgeCount] = eDir[ei];
+                        rowEdgeCount = rowEdgeCount + 1;
+                    }
+                }
+            } else {
+                for (int ei = 0; ei < edgeCount; ei = ei + 1) {
+                    double ey0 = eY0[ei];
+                    double ey1 = eY1[ei];
+                    if (ey1 > yd && ey0 < ydNext) {
+                        rowEX0[rowEdgeCount] = eX0[ei];
+                        rowEY0[rowEdgeCount] = ey0;
+                        rowEY1[rowEdgeCount] = ey1;
+                        rowESlope[rowEdgeCount] = eInvSlope[ei];
+                        rowEDir[rowEdgeCount] = eDir[ei];
+                        rowEdgeCount = rowEdgeCount + 1;
+                    }
+                }
+            }
+            if (rowEdgeCount == 0) {
+                continue;
             }
             int rowMinX = w;
             int rowMaxX = -1;
 
             for (int sub = 0; sub < 16; sub = sub + 1) {
-                double sy = (double)y + ((double)sub + 0.5) * 0.0625;
+                double sy = yd + ((double)sub + 0.5) * 0.0625;
                 int hitCount = 0;
-                int cursor = next == null ? 1 : active;
-                while (cursor != 0) {
-                    SvgEdge ed = edges[cursor - 1];
-                    if (next != null) { cursor = next[cursor]; }
-                    else { cursor = cursor < edgeCount ? cursor + 1 : 0; }
-                    if (sy >= ed.Y0 && sy < ed.Y1) {
-                        double ix = ed.X0 + (sy - ed.Y0) * ed.InvSlope;
-                        // Insertion sort by X
+                for (int r = 0; r < rowEdgeCount; r = r + 1) {
+                    double ey0 = rowEY0[r];
+                    if (sy >= ey0 && sy < rowEY1[r]) {
+                        double ix = rowEX0[r] + (sy - ey0) * rowESlope[r];
                         int pos = hitCount;
                         while (pos > 0 && xs[pos - 1] > ix) {
                             xs[pos] = xs[pos - 1];
@@ -1544,7 +2099,7 @@ public class SvgParser {
                             pos = pos - 1;
                         }
                         xs[pos] = ix;
-                        dirs[pos] = ed.Dir;
+                        dirs[pos] = rowEDir[r];
                         hitCount = hitCount + 1;
                     }
                 }
@@ -1587,16 +2142,67 @@ public class SvgParser {
             }
 
             if (rowMaxX >= rowMinX) {
-                for (int x = rowMinX; x <= rowMaxX; x = x + 1) {
-                    double cov = rowCov[x];
-                    rowCov[x] = 0.0;
-                    if (cov <= 0.0) {
-                        continue;
+                if (straightImg) {
+                    int idx = (y * w + rowMinX) * 4;
+                    for (int x = rowMinX; x <= rowMaxX; x = x + 1) {
+                        double cov = rowCov[x];
+                        rowCov[x] = 0.0;
+                        if (cov > 0.0) {
+                            if (cov > 1.0) { cov = 1.0; }
+                            int a = (int)((double)baseAlpha * cov + 0.5);
+                            if (a >= 255) {
+                                pxBuf[idx] = sr;
+                                pxBuf[idx + 1] = sg;
+                                pxBuf[idx + 2] = sb;
+                                pxBuf[idx + 3] = (byte)255;
+                            } else if (a > 0) {
+                                int da = (int)pxBuf[idx + 3];
+                                if (da == 0) {
+                                    pxBuf[idx] = sr;
+                                    pxBuf[idx + 1] = sg;
+                                    pxBuf[idx + 2] = sb;
+                                    pxBuf[idx + 3] = (byte)a;
+                                } else if (da == 255) {
+                                    int invA = 255 - a;
+                                    pxBuf[idx] = (byte)(((srInt * a + (int)pxBuf[idx] * invA) * 257 + 32896) >> 16);
+                                    pxBuf[idx + 1] = (byte)(((sgInt * a + (int)pxBuf[idx + 1] * invA) * 257 + 32896) >> 16);
+                                    pxBuf[idx + 2] = (byte)(((sbInt * a + (int)pxBuf[idx + 2] * invA) * 257 + 32896) >> 16);
+                                } else {
+                                    int invA = 255 - a;
+                                    int daScaled = ((da * invA) * 257 + 32896) >> 16;
+                                    int outA = a + daScaled;
+                                    if (outA <= 0) {
+                                        pxBuf[idx] = (byte)0;
+                                        pxBuf[idx + 1] = (byte)0;
+                                        pxBuf[idx + 2] = (byte)0;
+                                        pxBuf[idx + 3] = (byte)0;
+                                    } else {
+                                        int halfA = outA >> 1;
+                                        int outR = (srInt * a + (int)pxBuf[idx] * daScaled + halfA) / outA;
+                                        int outG = (sgInt * a + (int)pxBuf[idx + 1] * daScaled + halfA) / outA;
+                                        int outB = (sbInt * a + (int)pxBuf[idx + 2] * daScaled + halfA) / outA;
+                                        pxBuf[idx] = DecodedImage.ClampByte(outR);
+                                        pxBuf[idx + 1] = DecodedImage.ClampByte(outG);
+                                        pxBuf[idx + 2] = DecodedImage.ClampByte(outB);
+                                        pxBuf[idx + 3] = DecodedImage.ClampByte(outA);
+                                    }
+                                }
+                            }
+                        }
+                        idx = idx + 4;
                     }
-                    if (cov > 1.0) { cov = 1.0; }
-                    int a = (int)((double)baseAlpha * cov + 0.5);
-                    if (a > 0) {
-                        img.BlendPixel(x, y, sr, sg, sb, DecodedImage.ClampByte(a));
+                } else {
+                    for (int x = rowMinX; x <= rowMaxX; x = x + 1) {
+                        double cov = rowCov[x];
+                        rowCov[x] = 0.0;
+                        if (cov <= 0.0) {
+                            continue;
+                        }
+                        if (cov > 1.0) { cov = 1.0; }
+                        int a = (int)((double)baseAlpha * cov + 0.5);
+                        if (a > 0) {
+                            img.BlendPixel(x, y, sr, sg, sb, DecodedImage.ClampByte(a));
+                        }
                     }
                 }
             }
@@ -1686,7 +2292,8 @@ public class SvgParser {
         double offY = ((double)outH - vbH * scale) * 0.5 - vbY * scale;
 
         DecodedImage img = new DecodedImage(outW, outH);
-        List<SvgStyle> stack = new List<SvgStyle>();
+        SvgRasterScratch scratch = new SvgRasterScratch(outW, outH);
+        List<SvgStyle> stack = new List<SvgStyle>(16);
         SvgStyle rootStyle = new SvgStyle();
         rootStyle.Transform = new SvgMatrix(scale, 0.0, 0.0, scale, offX, offY);
         stack.Add(rootStyle);
@@ -1769,6 +2376,7 @@ public class SvgParser {
             if (cur.HasFill && cur.FillOpacity > 0.0 && tag != "line") {
                 SvgParser.RasterizeSubpaths(
                     img,
+                    scratch,
                     shapes,
                     cur.FillColor,
                     cur.FillOpacity * cur.Opacity,
@@ -1778,16 +2386,15 @@ public class SvgParser {
 
             if (cur.HasStroke && cur.StrokeOpacity > 0.0 && cur.StrokeWidth > 0.0) {
                 double halfW = cur.StrokeWidth * cur.Transform.AverageScale() * 0.5;
-                List<SvgSubpath> strokePolys = SvgParser.ExpandStroke(shapes, halfW, cur.StrokeLineCap, cur.StrokeLineJoin);
-                if (strokePolys.Count > 0) {
-                    SvgParser.RasterizeSubpaths(
-                        img,
-                        strokePolys,
-                        cur.StrokeColor,
-                        cur.StrokeOpacity * cur.Opacity,
-                        false
-                    );
-                }
+                SvgParser.RasterizeStrokedSubpaths(
+                    img,
+                    scratch,
+                    shapes,
+                    halfW,
+                    cur.StrokeLineCap,
+                    cur.StrokeColor,
+                    cur.StrokeOpacity * cur.Opacity
+                );
             }
         }
 
