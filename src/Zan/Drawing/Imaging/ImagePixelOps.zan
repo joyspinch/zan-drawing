@@ -1,14 +1,23 @@
 using System;
+using System.Threading;
 
 namespace Zan.Drawing.Imaging;
 
 // 纯 Zan 高性能 ARGB32 图像像素算子（零外部依赖，跨全部 10 目标统一行为）：
 // - 行主序连续访存（消除列遍历造成的 Cache 抖动）
 // - 14-bit 定点数可分离 Lanczos-3 / Area 缩放（预计算权重表，内层零浮点）
-// - 16.16 定点双线性缩放（双通道并行乘加）
-// - 32x32 Cache-Tiled 旋转转置
+// - 16.16 定点双线性缩放（零托管堆分配 + 多核行带并行 + 双通道并行乘加）
+// - 32x32 Cache-Tiled 旋转转置与 64 位双像素 180 度翻转
 // - 256-entry 查表调色 + O(1) 行主序滑窗模糊 + 3x3 锐化 + 定点数 Porter-Duff Over 合成
 internal class ImagePixelOps {
+    private static void ForRows(int rows, int cols, Action<int, int> body) {
+        if (rows >= 32 && (long)rows * (long)cols >= 131072L && Parallel.ProcessorCount > 1) {
+            Parallel.ForRange(0, rows, body);
+        } else {
+            body(0, rows);
+        }
+    }
+
     private static bool DimensionsOk(int w, int h) {
         if (w <= 0 || h <= 0 || w > 32768 || h > 32768) return false;
         return (long)w * (long)h * 4L <= 2147483591L;
@@ -221,64 +230,84 @@ internal class ImagePixelOps {
     }
 
     private static bool ResizeBilinear(nint src, int sw, int sh, nint dst, int dw, int dh) {
-        int[] x0 = new int[dw];
-        int[] x1 = new int[dw];
-        int[] wx = new int[dw];
+        nint xTab = NativeMemory.Alloc(dw * 12);
+        if (xTab == 0) return false;
+        nint x0Ptr = xTab;
+        nint x1Ptr = xTab + (nint)(dw * 4);
+        nint wxPtr = xTab + (nint)(dw * 8);
 
-        for (int dx = 0; dx < dw; dx = dx + 1) {
-            long fp = dw > 1 ? (((long)dx * (long)(sw - 1)) << 16) / (long)(dw - 1) : 0L;
-            int sx = (int)(fp >> 16);
-            int fx = (int)((fp & 0xFFFFL) >> 8);
-            if (sx >= sw - 1) {
-                sx = sw - 1;
-                x0[dx] = sx;
-                x1[dx] = sx;
-                wx[dx] = 0;
-            } else {
-                x0[dx] = sx;
-                x1[dx] = sx + 1;
-                wx[dx] = fx;
-            }
-        }
-
-        for (int dy = 0; dy < dh; dy = dy + 1) {
-            long fp = dh > 1 ? (((long)dy * (long)(sh - 1)) << 16) / (long)(dh - 1) : 0L;
-            int sy = (int)(fp >> 16);
-            int fy = (int)((fp & 0xFFFFL) >> 8);
-            int sy1 = sy < sh - 1 ? (sy + 1) : (sh - 1);
-            if (sy >= sh - 1) {
-                sy = sh - 1;
-                sy1 = sh - 1;
-                fy = 0;
-            }
-            uint ufy = (uint)fy;
-            uint uify = (uint)(256 - fy);
-
-            Span<uint> r0 = new Span<uint>(src + (nint)((long)sy * (long)sw * 4L), sw);
-            Span<uint> r1 = new Span<uint>(src + (nint)((long)sy1 * (long)sw * 4L), sw);
-            Span<uint> drow = new Span<uint>(dst + (nint)((long)dy * (long)dw * 4L), dw);
-
+        try {
+            Span<int> x0Init = new Span<int>(x0Ptr, dw);
+            Span<int> x1Init = new Span<int>(x1Ptr, dw);
+            Span<int> wxInit = new Span<int>(wxPtr, dw);
             for (int dx = 0; dx < dw; dx = dx + 1) {
-                int i0 = x0[dx];
-                int i1 = x1[dx];
-                uint ufx = (uint)wx[dx];
-                uint uifx = 256u - ufx;
-                uint p00 = r0[i0];
-                uint p10 = r0[i1];
-                uint p01 = r1[i0];
-                uint p11 = r1[i1];
-
-                uint rb0 = ((p00 & 0x00FF00FFu) * uifx + (p10 & 0x00FF00FFu) * ufx) >> 8;
-                uint ga0 = (((p00 >> 8) & 0x00FF00FFu) * uifx + ((p10 >> 8) & 0x00FF00FFu) * ufx) >> 8;
-                uint rb1 = ((p01 & 0x00FF00FFu) * uifx + (p11 & 0x00FF00FFu) * ufx) >> 8;
-                uint ga1 = (((p01 >> 8) & 0x00FF00FFu) * uifx + ((p11 >> 8) & 0x00FF00FFu) * ufx) >> 8;
-
-                uint rb = (((rb0 & 0x00FF00FFu) * uify + (rb1 & 0x00FF00FFu) * ufy + 0x00800080u) >> 8) & 0x00FF00FFu;
-                uint ga = (((ga0 & 0x00FF00FFu) * uify + (ga1 & 0x00FF00FFu) * ufy + 0x00800080u) >> 8) & 0x00FF00FFu;
-                drow[dx] = rb | (ga << 8);
+                long fp = dw > 1 ? (((long)dx * (long)(sw - 1)) << 16) / (long)(dw - 1) : 0L;
+                int sx = (int)(fp >> 16);
+                int fx = (int)((fp & 0xFFFFL) >> 8);
+                if (sx >= sw - 1) {
+                    sx = sw - 1;
+                    x0Init[dx] = sx;
+                    x1Init[dx] = sx;
+                    wxInit[dx] = 0;
+                } else {
+                    x0Init[dx] = sx;
+                    x1Init[dx] = sx + 1;
+                    wxInit[dx] = fx;
+                }
             }
+
+            nint srcBase = src;
+            nint dstBase = dst;
+            int srcW = sw;
+            int srcH = sh;
+            int dstW = dw;
+            int dstH = dh;
+            ImagePixelOps.ForRows(dstH, dstW, (int y0, int y1) => {
+                Span<int> x0 = new Span<int>(x0Ptr, dstW);
+                Span<int> x1 = new Span<int>(x1Ptr, dstW);
+                Span<int> wx = new Span<int>(wxPtr, dstW);
+                for (int dy = y0; dy < y1; dy = dy + 1) {
+                    long fp = dstH > 1 ? (((long)dy * (long)(srcH - 1)) << 16) / (long)(dstH - 1) : 0L;
+                    int sy = (int)(fp >> 16);
+                    int fy = (int)((fp & 0xFFFFL) >> 8);
+                    int sy1 = sy < srcH - 1 ? (sy + 1) : (srcH - 1);
+                    if (sy >= srcH - 1) {
+                        sy = srcH - 1;
+                        sy1 = srcH - 1;
+                        fy = 0;
+                    }
+                    uint ufy = (uint)fy;
+                    uint uify = (uint)(256 - fy);
+
+                    Span<uint> r0 = new Span<uint>(srcBase + (nint)((long)sy * (long)srcW * 4L), srcW);
+                    Span<uint> r1 = new Span<uint>(srcBase + (nint)((long)sy1 * (long)srcW * 4L), srcW);
+                    Span<uint> drow = new Span<uint>(dstBase + (nint)((long)dy * (long)dstW * 4L), dstW);
+
+                    for (int dx = 0; dx < dstW; dx = dx + 1) {
+                        int i0 = x0[dx];
+                        int i1 = x1[dx];
+                        uint ufx = (uint)wx[dx];
+                        uint uifx = 256u - ufx;
+                        uint p00 = r0[i0];
+                        uint p10 = r0[i1];
+                        uint p01 = r1[i0];
+                        uint p11 = r1[i1];
+
+                        uint rb0 = ((p00 & 0x00FF00FFu) * uifx + (p10 & 0x00FF00FFu) * ufx) >> 8;
+                        uint ga0 = (((p00 >> 8) & 0x00FF00FFu) * uifx + ((p10 >> 8) & 0x00FF00FFu) * ufx) >> 8;
+                        uint rb1 = ((p01 & 0x00FF00FFu) * uifx + (p11 & 0x00FF00FFu) * ufx) >> 8;
+                        uint ga1 = (((p01 >> 8) & 0x00FF00FFu) * uifx + ((p11 >> 8) & 0x00FF00FFu) * ufx) >> 8;
+
+                        uint rb = (((rb0 & 0x00FF00FFu) * uify + (rb1 & 0x00FF00FFu) * ufy + 0x00800080u) >> 8) & 0x00FF00FFu;
+                        uint ga = (((ga0 & 0x00FF00FFu) * uify + (ga1 & 0x00FF00FFu) * ufy + 0x00800080u) >> 8) & 0x00FF00FFu;
+                        drow[dx] = rb | (ga << 8);
+                    }
+                }
+            });
+            return true;
+        } finally {
+            NativeMemory.Free(xTab);
         }
-        return true;
     }
 
     // filter: 0=Nearest, 1=Bilinear, 2=Area/Box, 3=Lanczos-3
@@ -291,22 +320,37 @@ internal class ImagePixelOps {
             return true;
         }
         if (filter == 0) {
-            int[] xmap = new int[dw];
-            for (int dx = 0; dx < dw; dx = dx + 1) {
-                int sx = (int)((long)dx * (long)sw / (long)dw);
-                if (sx >= sw) sx = sw - 1;
-                xmap[dx] = sx;
-            }
-            for (int dy = 0; dy < dh; dy = dy + 1) {
-                int sy = (int)((long)dy * (long)sh / (long)dh);
-                if (sy >= sh) sy = sh - 1;
-                Span<uint> srow = new Span<uint>(src + (nint)((long)sy * (long)sw * 4L), sw);
-                Span<uint> drow = new Span<uint>(dst + (nint)((long)dy * (long)dw * 4L), dw);
+            nint xmapPtr = NativeMemory.Alloc(dw * 4);
+            if (xmapPtr == 0) return false;
+            try {
+                Span<int> xmapInit = new Span<int>(xmapPtr, dw);
                 for (int dx = 0; dx < dw; dx = dx + 1) {
-                    drow[dx] = srow[xmap[dx]];
+                    int sx = (int)((long)dx * (long)sw / (long)dw);
+                    if (sx >= sw) sx = sw - 1;
+                    xmapInit[dx] = sx;
                 }
+                nint srcBase = src;
+                nint dstBase = dst;
+                int srcW = sw;
+                int srcH = sh;
+                int dstW = dw;
+                int dstH = dh;
+                ImagePixelOps.ForRows(dstH, dstW, (int y0, int y1) => {
+                    Span<int> xmap = new Span<int>(xmapPtr, dstW);
+                    for (int dy = y0; dy < y1; dy = dy + 1) {
+                        int sy = (int)((long)dy * (long)srcH / (long)dstH);
+                        if (sy >= srcH) sy = srcH - 1;
+                        Span<uint> srow = new Span<uint>(srcBase + (nint)((long)sy * (long)srcW * 4L), srcW);
+                        Span<uint> drow = new Span<uint>(dstBase + (nint)((long)dy * (long)dstW * 4L), dstW);
+                        for (int dx = 0; dx < dstW; dx = dx + 1) {
+                            drow[dx] = srow[xmap[dx]];
+                        }
+                    }
+                });
+                return true;
+            } finally {
+                NativeMemory.Free(xmapPtr);
             }
-            return true;
         }
         if (filter == 1) return ImagePixelOps.ResizeBilinear(src, sw, sh, dst, dw, dh);
         if (filter == 2) return ImagePixelOps.ResizeSeparable(src, sw, sh, dst, dw, dh, 0.5, false);
@@ -318,12 +362,43 @@ internal class ImagePixelOps {
         if (src == 0 || dst == 0 || !ImagePixelOps.DimensionsOk(sw, sh)) return false;
         int n = sw * sh;
         if (mode == 180) {
-            Span<uint> sp = new Span<uint>(src, n);
-            Span<uint> dp = new Span<uint>(dst, n);
-            int last = n - 1;
-            for (int i = 0; i < n; i = i + 1) {
-                dp[last - i] = sp[i];
+            if (src == dst) {
+                Span<uint> buf = new Span<uint>(src, n);
+                int half = n >> 1;
+                int last = n - 1;
+                for (int i = 0; i < half; i = i + 1) {
+                    uint t = buf[i];
+                    buf[i] = buf[last - i];
+                    buf[last - i] = t;
+                }
+                return true;
             }
+            nint srcBase = src;
+            nint dstBase = dst;
+            int srcW = sw;
+            int srcH = sh;
+            ImagePixelOps.ForRows(srcH, srcW, (int y0, int y1) => {
+                bool evenW = (srcW & 1) == 0;
+                int pairs = srcW >> 1;
+                for (int y = y0; y < y1; y = y + 1) {
+                    nint srowPtr = srcBase + (nint)((long)y * (long)srcW * 4L);
+                    nint drowPtr = dstBase + (nint)((long)(srcH - 1 - y) * (long)srcW * 4L);
+                    if (evenW) {
+                        Span<ulong> srow64 = new Span<ulong>(srowPtr, pairs);
+                        Span<ulong> drow64 = new Span<ulong>(drowPtr, pairs);
+                        for (int p = 0; p < pairs; p = p + 1) {
+                            ulong v = srow64[p];
+                            drow64[pairs - 1 - p] = (v >> 32) | (v << 32);
+                        }
+                    } else {
+                        Span<uint> srow = new Span<uint>(srowPtr, srcW);
+                        Span<uint> drow = new Span<uint>(drowPtr, srcW);
+                        for (int x = 0; x < srcW; x = x + 1) {
+                            drow[srcW - 1 - x] = srow[x];
+                        }
+                    }
+                }
+            });
             return true;
         }
         int tile = 32;
