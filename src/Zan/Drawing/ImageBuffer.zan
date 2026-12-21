@@ -1,6 +1,7 @@
 using System;
-using Zan.Drawing.Imaging;
 using System.Runtime.Intrinsics;
+using System.Threading;
+using Zan.Drawing.Imaging;
 
 namespace Zan.Drawing;
 
@@ -165,26 +166,46 @@ public partial class ImageBuffer : IDisposable {
                 xWeights[dx] = wx;
             }
 
-            // 逐行调度物理插值微内核（Height == 1 时 sy1 钳位为 sy，避免 src1 越界一行）。
-            for (int dy = 0; dy < newHeight; dy++) {
-                long fpY = (((long)dy * (long)(this.Height - 1)) << 16) / (long)(newHeight > 1 ? newHeight - 1 : 1);
-                int sy = (int)(fpY >> 16);
-                int wy = (int)((fpY & 0xFFFFL) >> 8);  // 0..256
-                if (sy >= this.Height - 1) {
-                    sy = this.Height - 2;
-                    wy = 256;
+            // 逐行调度物理插值微内核（大图走多核行带并行；Height == 1 时 sy1 钳位为 sy，避免 src1 越界一行）。
+            nint srcPixels = this.Pixels;
+            int srcStride = this.Stride;
+            int srcH = this.Height;
+            nint dstPixels = dst.Pixels;
+            int dstStride = dst.Stride;
+            int dstW = newWidth;
+            int dstH = newHeight;
+            nint xiBuf = xIdxBuf;
+            nint xwBuf = xWeightBuf;
+            long numMulY = (long)(srcH - 1);
+            long denomY = (long)(dstH > 1 ? dstH - 1 : 1);
+            if (dstH >= 32 && (long)dstW * (long)dstH >= 131072L && Parallel.ProcessorCount > 1) {
+                Parallel.ForRange(0, dstH, (int y0, int y1) => {
+                    for (int dy = y0; dy < y1; dy++) {
+                        long fpY = ((long)dy * numMulY << 16) / denomY;
+                        int sy = (int)(fpY >> 16);
+                        int wy = (int)((fpY & 0xFFFFL) >> 8);
+                        if (sy >= srcH - 1) { sy = srcH - 2; wy = 256; }
+                        if (sy < 0) { sy = 0; wy = 0; }
+                        int sy1 = (sy + 1 < srcH) ? (sy + 1) : sy;
+                        nint src0 = srcPixels + (nint)((long)sy * (long)srcStride);
+                        nint src1 = srcPixels + (nint)((long)sy1 * (long)srcStride);
+                        nint dstRow = dstPixels + (nint)((long)dy * (long)dstStride);
+                        PixelOps.ResampleBilinearRow(dstRow, src0, src1, xiBuf, xwBuf, wy, dstW);
+                    }
+                });
+            } else {
+                for (int dy = 0; dy < dstH; dy++) {
+                    long fpY = ((long)dy * numMulY << 16) / denomY;
+                    int sy = (int)(fpY >> 16);
+                    int wy = (int)((fpY & 0xFFFFL) >> 8);
+                    if (sy >= srcH - 1) { sy = srcH - 2; wy = 256; }
+                    if (sy < 0) { sy = 0; wy = 0; }
+                    int sy1 = (sy + 1 < srcH) ? (sy + 1) : sy;
+                    nint src0 = srcPixels + (nint)((long)sy * (long)srcStride);
+                    nint src1 = srcPixels + (nint)((long)sy1 * (long)srcStride);
+                    nint dstRow = dstPixels + (nint)((long)dy * (long)dstStride);
+                    PixelOps.ResampleBilinearRow(dstRow, src0, src1, xiBuf, xwBuf, wy, dstW);
                 }
-                if (sy < 0) {
-                    sy = 0;
-                    wy = 0;
-                }
-                int sy1 = (sy + 1 < this.Height) ? (sy + 1) : sy;
-
-                nint src0 = this.Pixels + (nint)((long)sy * (long)this.Stride);
-                nint src1 = this.Pixels + (nint)((long)sy1 * (long)this.Stride);
-                nint dstRow = dst.Pixels + (nint)((long)dy * (long)dst.Stride);
-
-                PixelOps.ResampleBilinearRow(dstRow, src0, src1, xIdxBuf, xWeightBuf, wy, newWidth);
             }
             ok = true;
         } finally {
@@ -235,6 +256,18 @@ public partial class ImageBuffer : IDisposable {
             nint dOff = this.Pixels + (nint)((long)cdy * (long)this.Stride + (long)cdx * 4L);
             nint sOff = src.Pixels + (nint)((long)sy * (long)src.Stride + (long)sx * 4L);
             NativeMemory.Copy2D(dOff, this.Stride, sOff, src.Stride, w * 4, h);
+        } else if (this.Pixels != src.Pixels && h >= 32 && (long)w * (long)h >= 131072L && Parallel.ProcessorCount > 1) {
+            nint dstPixels = this.Pixels;
+            int dstStride = this.Stride;
+            nint srcPixels = src.Pixels;
+            int srcStride = src.Stride;
+            Parallel.ForRange(0, h, (int r0, int r1) => {
+                for (int r = r0; r < r1; r++) {
+                    nint dRow = dstPixels + (nint)((long)(cdy + r) * (long)dstStride + (long)cdx * 4L);
+                    nint sRow = srcPixels + (nint)((long)(sy + r) * (long)srcStride + (long)sx * 4L);
+                    PixelOps.BlendOver(dRow, sRow, w);
+                }
+            });
         } else {
             for (int r = 0; r < h; r++) {
                 nint dRow = this.Pixels + (nint)((long)(cdy + r) * (long)this.Stride + (long)cdx * 4L);
