@@ -118,6 +118,7 @@ internal class ImageEncoder {
     private static uint[] DefLitCode = ImageEncoder.MakeDefLitCode();
     private static int[] DefLitBits = ImageEncoder.MakeDefLitBits();
     private static uint[] DefDistRev = ImageEncoder.MakeDefDistRev();
+    private static int[] JpgBitLenTable = ImageEncoder.MakeJpgBitLenTable();
     private static JpgHuffTable HuffDcLum = ImageEncoder.BuildJpgHuff(ImageEncoder.DcLumBits, ImageEncoder.DcLumVals);
     private static JpgHuffTable HuffDcChr = ImageEncoder.BuildJpgHuff(ImageEncoder.DcChrBits, ImageEncoder.DcChrVals);
     private static JpgHuffTable HuffAcLum = ImageEncoder.BuildJpgHuff(ImageEncoder.AcLumBits, ImageEncoder.AcLumVals);
@@ -182,6 +183,19 @@ internal class ImageEncoder {
             rev[i] = ImageEncoder.BitRev((uint)i, 5);
         }
         return rev;
+    }
+
+    private static int[] MakeJpgBitLenTable() {
+        int[] tbl = new int[2048];
+        tbl[0] = 0;
+        for (int b = 1; b <= 11; b = b + 1) {
+            int lo = 1 << (b - 1);
+            int hi = 1 << b;
+            for (int v = lo; v < hi; v = v + 1) {
+                tbl[v] = b;
+            }
+        }
+        return tbl;
     }
 
     private static JpgHuffTable BuildJpgHuff(byte[] bits, byte[] vals) {
@@ -450,54 +464,57 @@ internal class ImageEncoder {
         if (outb.Oom) return;
         byte[] data = outb.Data;
         int len = outb.Len;
-        uint acc = bw.Acc;
+        ulong acc = (ulong)bw.Acc;
         int cnt = bw.Count;
         int[] dcCode = dcH.Code;
         int[] dcSize = dcH.Size;
         int[] acCode = acH.Code;
         int[] acSize = acH.Size;
+        int[] bitLenTbl = ImageEncoder.JpgBitLenTable;
 
         int diff = qcoef[0] - prevDc[compIdx];
         prevDc[compIdx] = qcoef[0];
         if (diff == 0) {
             int n = dcSize[0];
-            acc = (acc << n) | ((uint)dcCode[0] & ((1u << n) - 1u));
+            acc = (acc << n) | (ulong)((uint)dcCode[0] & ((1u << n) - 1u));
             cnt = cnt + n;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
-            }
         } else {
             int absD = diff < 0 ? -diff : diff;
-            int s = ImageEncoder.JpgBitLen(absD);
-            int bits = diff < 0 ? (diff + (1 << s) - 1) : diff;
+            int s = absD < 2048 ? bitLenTbl[absD] : ImageEncoder.JpgBitLen(absD);
+            uint maskS = (1u << s) - 1u;
+            uint bits = (uint)(diff < 0 ? (diff + (int)maskS) : diff) & maskS;
             int n1 = dcSize[s];
-            acc = (acc << n1) | ((uint)dcCode[s] & ((1u << n1) - 1u));
-            cnt = cnt + n1;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
-            }
-            acc = (acc << s) | ((uint)bits & ((1u << s) - 1u));
-            cnt = cnt + s;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
+            int tot = n1 + s;
+            ulong packed = (((ulong)((uint)dcCode[s] & ((1u << n1) - 1u))) << s) | (ulong)bits;
+            acc = (acc << tot) | packed;
+            cnt = cnt + tot;
+        }
+        if (cnt >= 32) {
+            cnt = cnt - 32;
+            uint top32 = (uint)(acc >> cnt);
+            uint inv = ~top32;
+            bool hasFf;
+            unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
+            if (!hasFf) {
+                data[len] = (byte)(top32 >> 24);
+                data[len + 1] = (byte)(top32 >> 16);
+                data[len + 2] = (byte)(top32 >> 8);
+                data[len + 3] = (byte)top32;
+                len = len + 4;
+            } else {
+                byte b0 = (byte)(top32 >> 24); data[len] = b0; len = len + 1; if (b0 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                byte b1 = (byte)(top32 >> 16); data[len] = b1; len = len + 1; if (b1 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                byte b2 = (byte)(top32 >> 8);  data[len] = b2; len = len + 1; if (b2 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                byte b3 = (byte)top32;         data[len] = b3; len = len + 1; if (b3 == 0xFF) { data[len] = 0x00; len = len + 1; }
             }
         }
 
         int lastNz = 63;
         while (lastNz > 0 && qcoef[lastNz] == 0) lastNz = lastNz - 1;
         int idx = 1;
+        uint zrlCode = (uint)acCode[0xF0];
+        int zrlSize = acSize[0xF0];
+        ulong zrlBits = (ulong)(zrlCode & ((1u << zrlSize) - 1u));
         while (idx <= lastNz) {
             int zeros = 0;
             while (idx <= lastNz && qcoef[idx] == 0) {
@@ -505,59 +522,76 @@ internal class ImageEncoder {
                 idx = idx + 1;
             }
             while (zeros >= 16) {
-                int nz = acSize[0xF0];
-                acc = (acc << nz) | ((uint)acCode[0xF0] & ((1u << nz) - 1u));
-                cnt = cnt + nz;
-                while (cnt >= 8) {
-                    cnt = cnt - 8;
-                    byte bv = (byte)((acc >> cnt) & 0xFFu);
-                    data[len] = bv;
-                    len = len + 1;
-                    if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
+                acc = (acc << zrlSize) | zrlBits;
+                cnt = cnt + zrlSize;
+                if (cnt >= 32) {
+                    cnt = cnt - 32;
+                    uint top32 = (uint)(acc >> cnt);
+                    uint inv = ~top32;
+                    bool hasFf;
+                    unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
+                    if (!hasFf) {
+                        data[len] = (byte)(top32 >> 24);
+                        data[len + 1] = (byte)(top32 >> 16);
+                        data[len + 2] = (byte)(top32 >> 8);
+                        data[len + 3] = (byte)top32;
+                        len = len + 4;
+                    } else {
+                        byte b0 = (byte)(top32 >> 24); data[len] = b0; len = len + 1; if (b0 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                        byte b1 = (byte)(top32 >> 16); data[len] = b1; len = len + 1; if (b1 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                        byte b2 = (byte)(top32 >> 8);  data[len] = b2; len = len + 1; if (b2 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                        byte b3 = (byte)top32;         data[len] = b3; len = len + 1; if (b3 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                    }
                 }
                 zeros = zeros - 16;
             }
             int val = qcoef[idx];
             idx = idx + 1;
             int absV = val < 0 ? -val : val;
-            int s = ImageEncoder.JpgBitLen(absV);
+            int s = absV < 2048 ? bitLenTbl[absV] : ImageEncoder.JpgBitLen(absV);
             int sym = (zeros << 4) | s;
-            int bits = val < 0 ? (val + (1 << s) - 1) : val;
+            uint maskS = (1u << s) - 1u;
+            uint bits = (uint)(val < 0 ? (val + (int)maskS) : val) & maskS;
             int na = acSize[sym];
-            acc = (acc << na) | ((uint)acCode[sym] & ((1u << na) - 1u));
-            cnt = cnt + na;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
-            }
-            acc = (acc << s) | ((uint)bits & ((1u << s) - 1u));
-            cnt = cnt + s;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
+            int tot = na + s;
+            ulong packed = (((ulong)((uint)acCode[sym] & ((1u << na) - 1u))) << s) | (ulong)bits;
+            acc = (acc << tot) | packed;
+            cnt = cnt + tot;
+            if (cnt >= 32) {
+                cnt = cnt - 32;
+                uint top32 = (uint)(acc >> cnt);
+                uint inv = ~top32;
+                bool hasFf;
+                unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
+                if (!hasFf) {
+                    data[len] = (byte)(top32 >> 24);
+                    data[len + 1] = (byte)(top32 >> 16);
+                    data[len + 2] = (byte)(top32 >> 8);
+                    data[len + 3] = (byte)top32;
+                    len = len + 4;
+                } else {
+                    byte b0 = (byte)(top32 >> 24); data[len] = b0; len = len + 1; if (b0 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                    byte b1 = (byte)(top32 >> 16); data[len] = b1; len = len + 1; if (b1 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                    byte b2 = (byte)(top32 >> 8);  data[len] = b2; len = len + 1; if (b2 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                    byte b3 = (byte)top32;         data[len] = b3; len = len + 1; if (b3 == 0xFF) { data[len] = 0x00; len = len + 1; }
+                }
             }
         }
         if (lastNz < 63) {
             int ne = acSize[0];
-            acc = (acc << ne) | ((uint)acCode[0] & ((1u << ne) - 1u));
+            acc = (acc << ne) | (ulong)((uint)acCode[0] & ((1u << ne) - 1u));
             cnt = cnt + ne;
-            while (cnt >= 8) {
-                cnt = cnt - 8;
-                byte bv = (byte)((acc >> cnt) & 0xFFu);
-                data[len] = bv;
-                len = len + 1;
-                if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
-            }
+        }
+        while (cnt >= 8) {
+            cnt = cnt - 8;
+            byte bv = (byte)((acc >> cnt) & 0xFFUL);
+            data[len] = bv;
+            len = len + 1;
+            if (bv == 0xFF) { data[len] = 0x00; len = len + 1; }
         }
 
         outb.Len = len;
-        bw.Acc = acc;
+        bw.Acc = cnt > 0 ? (uint)(acc & ((1UL << cnt) - 1UL)) : 0u;
         bw.Count = cnt;
     }
 
@@ -593,7 +627,10 @@ internal class ImageEncoder {
             invQChr[i] = 1.0f / ((float)qc * aan);
         }
 
-        EncBuf b = new EncBuf(4096);
+        long estCapL = ((long)w * (long)h) / 2L + 1024L;
+        if (estCapL < 4096L) { estCapL = 4096L; }
+        else if (estCapL > 16777216L) { estCapL = 16777216L; }
+        EncBuf b = new EncBuf((int)estCapL);
 
         // SOI + APP0 (JFIF 1.01)
         b.Put1(0xFF);
@@ -648,24 +685,45 @@ internal class ImageEncoder {
         JpgHuffTable acLum = ImageEncoder.HuffAcLum;
         JpgHuffTable acChr = ImageEncoder.HuffAcChr;
 
+        long rowStepBytes = (long)stride * 4L;
         for (int by = 0; by < h; by = by + 8) {
+            bool yInterior = (by + 8) <= h;
             for (int bx = 0; bx < w; bx = bx + 8) {
-                for (int dy = 0; dy < 8; dy = dy + 1) {
-                    int py = by + dy;
-                    if (py >= h) py = h - 1;
-                    Span<uint> row = new Span<uint>(pixels + (nint)((long)py * (long)stride * 4L), w);
-                    int baseIdx = dy * 8;
-                    for (int dx = 0; dx < 8; dx = dx + 1) {
-                        int px = bx + dx;
-                        if (px >= w) px = w - 1;
-                        uint p = row[px];
-                        float r = (float)((p >> 16) & 0xFFu);
-                        float g = (float)((p >> 8) & 0xFFu);
-                        float bl = (float)(p & 0xFFu);
-                        int idx = baseIdx + dx;
-                        yb[idx] = 0.299000f * r + 0.587000f * g + 0.114000f * bl - 128.0f;
-                        cbb[idx] = -0.168736f * r - 0.331264f * g + 0.500000f * bl;
-                        crb[idx] = 0.500000f * r - 0.418688f * g - 0.081312f * bl;
+                if (yInterior && (bx + 8) <= w) {
+                    nint blkRowPtr = pixels + (nint)((long)by * rowStepBytes + (long)bx * 4L);
+                    for (int dy = 0; dy < 8; dy = dy + 1) {
+                        Span<uint> row8 = new Span<uint>(blkRowPtr, 8);
+                        int baseIdx = dy << 3;
+                        for (int dx = 0; dx < 8; dx = dx + 1) {
+                            uint p = row8[dx];
+                            float r = (float)((p >> 16) & 0xFFu);
+                            float g = (float)((p >> 8) & 0xFFu);
+                            float bl = (float)(p & 0xFFu);
+                            int idx = baseIdx + dx;
+                            yb[idx] = 0.299000f * r + 0.587000f * g + 0.114000f * bl - 128.0f;
+                            cbb[idx] = -0.168736f * r - 0.331264f * g + 0.500000f * bl;
+                            crb[idx] = 0.500000f * r - 0.418688f * g - 0.081312f * bl;
+                        }
+                        blkRowPtr = blkRowPtr + (nint)rowStepBytes;
+                    }
+                } else {
+                    for (int dy = 0; dy < 8; dy = dy + 1) {
+                        int py = by + dy;
+                        if (py >= h) py = h - 1;
+                        Span<uint> row = new Span<uint>(pixels + (nint)((long)py * rowStepBytes), w);
+                        int baseIdx = dy << 3;
+                        for (int dx = 0; dx < 8; dx = dx + 1) {
+                            int px = bx + dx;
+                            if (px >= w) px = w - 1;
+                            uint p = row[px];
+                            float r = (float)((p >> 16) & 0xFFu);
+                            float g = (float)((p >> 8) & 0xFFu);
+                            float bl = (float)(p & 0xFFu);
+                            int idx = baseIdx + dx;
+                            yb[idx] = 0.299000f * r + 0.587000f * g + 0.114000f * bl - 128.0f;
+                            cbb[idx] = -0.168736f * r - 0.331264f * g + 0.500000f * bl;
+                            crb[idx] = 0.500000f * r - 0.418688f * g - 0.081312f * bl;
+                        }
                     }
                 }
                 ImageEncoder.JpgEncodeBlock(bw, yb, tmp, dct, qcoef, invQLum, prevDc, 0, dcLum, acLum);

@@ -162,6 +162,93 @@ internal static class JpegColor {
 
         JpegComponent comp1 = st.Components[1];
         JpegComponent comp2 = st.Components[2];
+
+        if (nc == 3) {
+            bool isRgb = st.AdobeTransform == 0 ||
+                (st.AdobeTransform == -1 && comp0.Id == 82 && comp1.Id == 71 && comp2.Id == 66);
+            bool fullRes444 = comp0.H == maxH && comp0.V == maxV
+                && comp1.H == maxH && comp1.V == maxV
+                && comp2.H == maxH && comp2.V == maxV;
+            if (fullRes444) {
+                byte[] p0 = comp0.Plane; int s0 = comp0.PlaneWidth;
+                byte[] p1 = comp1.Plane; int s1 = comp1.PlaneWidth;
+                byte[] p2 = comp2.Plane; int s2 = comp2.PlaneWidth;
+                if (isRgb) {
+                    for (int y = y0; y < y1; y = y + 1) {
+                        int o0 = y * s0;
+                        int o1 = y * s1;
+                        int o2 = y * s2;
+                        int di = y * w * 4;
+                        for (int x = 0; x < w; x = x + 1) {
+                            dst[di] = p0[o0 + x];
+                            dst[di + 1] = p1[o1 + x];
+                            dst[di + 2] = p2[o2 + x];
+                            dst[di + 3] = (byte)255;
+                            di = di + 4;
+                        }
+                    }
+                } else {
+                    for (int y = y0; y < y1; y = y + 1) {
+                        int o0 = y * s0;
+                        int o1 = y * s1;
+                        int o2 = y * s2;
+                        int di = y * w * 4;
+                        for (int x = 0; x < w; x = x + 1) {
+                            int yv = p0[o0 + x] & 255;
+                            int cb = (p1[o1 + x] & 255) - 128;
+                            int cr = (p2[o2 + x] & 255) - 128;
+                            int r = yv + ((91881 * cr + 32768) >> 16);
+                            int g = yv + ((-22554 * cb - 46802 * cr + 32768) >> 16);
+                            int b = yv + ((116130 * cb + 32768) >> 16);
+                            dst[di] = (byte)(r < 0 ? 0 : (r > 255 ? 255 : r));
+                            dst[di + 1] = (byte)(g < 0 ? 0 : (g > 255 ? 255 : g));
+                            dst[di + 2] = (byte)(b < 0 ? 0 : (b > 255 ? 255 : b));
+                            dst[di + 3] = (byte)255;
+                            di = di + 4;
+                        }
+                    }
+                }
+                return;
+            }
+            bool fused420 = !isRgb && comp0.H == maxH && comp0.V == maxV && maxH == 2 && maxV == 2
+                && comp1.H == 1 && comp1.V == 1 && comp2.H == 1 && comp2.V == 1;
+            if (fused420) {
+                int accStride420 = (w >> 1) + 2;
+                int[] acc420 = new int[accStride420 * 2];
+                for (int y = y0; y < y1; y = y + 1) {
+                    JpegColor.RowYcc420(comp0, comp1, comp2, y, w, acc420, 0, accStride420, dst, y * w * 4);
+                }
+                return;
+            }
+            byte[] rows3 = new byte[w * 3];
+            int accStride3 = (w >> 1) + 2;
+            int[] accArr3 = new int[accStride3 * 2];
+            int r0Off = 0;
+            int r1Off = w;
+            int r2Off = w * 2;
+            for (int y = y0; y < y1; y = y + 1) {
+                int rowDst = y * w * 4;
+                JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, rows3, r0Off, accArr3, 0);
+                JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, rows3, r1Off, accArr3, 0);
+                JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, rows3, r2Off, accArr3, 0);
+                if (isRgb) {
+                    for (int x = 0; x < w; x = x + 1) {
+                        int di = rowDst + x * 4;
+                        dst[di] = rows3[r0Off + x];
+                        dst[di + 1] = rows3[r1Off + x];
+                        dst[di + 2] = rows3[r2Off + x];
+                        dst[di + 3] = (byte)255;
+                    }
+                    continue;
+                }
+                for (int x = 0; x < w; x = x + 1) {
+                    JpegColor.WriteYcc(dst, rowDst + x * 4, rows3[r0Off + x] & 255,
+                        (rows3[r1Off + x] & 255) - 128, (rows3[r2Off + x] & 255) - 128);
+                }
+            }
+            return;
+        }
+
         byte[] rows = new byte[w * 4];
         int accStride = (w >> 1) + 2;
         int[] accArr = new int[accStride * 2];
@@ -170,39 +257,6 @@ internal static class JpegColor {
         int row2 = w * 2;
         int row3 = w * 3;
         int acc0 = 0;
-        int acc1 = accStride;
-
-        if (nc == 3) {
-            bool isRgb = st.AdobeTransform == 0 ||
-                (st.AdobeTransform == -1 && comp0.Id == 82 && comp1.Id == 71 && comp2.Id == 66);
-            bool fused420 = !isRgb && comp0.H == maxH && comp0.V == maxV && maxH == 2 && maxV == 2
-                && comp1.H == 1 && comp1.V == 1 && comp2.H == 1 && comp2.V == 1;
-            for (int y = y0; y < y1; y = y + 1) {
-                int rowDst = y * w * 4;
-                if (fused420) {
-                    JpegColor.RowYcc420(comp0, comp1, comp2, y, w, accArr, acc0, acc1, dst, rowDst);
-                    continue;
-                }
-                JpegColor.UpsampleRow(comp0, y, w, maxH, maxV, rows, row0, accArr, acc0);
-                JpegColor.UpsampleRow(comp1, y, w, maxH, maxV, rows, row1, accArr, acc0);
-                JpegColor.UpsampleRow(comp2, y, w, maxH, maxV, rows, row2, accArr, acc0);
-                if (isRgb) {
-                    for (int x = 0; x < w; x = x + 1) {
-                        int di = rowDst + x * 4;
-                        dst[di] = rows[row0 + x];
-                        dst[di + 1] = rows[row1 + x];
-                        dst[di + 2] = rows[row2 + x];
-                        dst[di + 3] = (byte)255;
-                    }
-                    continue;
-                }
-                for (int x = 0; x < w; x = x + 1) {
-                    JpegColor.WriteYcc(dst, rowDst + x * 4, rows[row0 + x] & 255,
-                        (rows[row1 + x] & 255) - 128, (rows[row2 + x] & 255) - 128);
-                }
-            }
-            return;
-        }
 
         // 4-component Adobe CMYK or YCCK
         JpegComponent comp3 = st.Components[3];

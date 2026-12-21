@@ -253,9 +253,7 @@ internal static class JpegBaseline {
             tmp[col + 24] = (x3 + o0) >> 10;
             tmp[col + 32] = (x3 - o0) >> 10;
         }
-        for (int i = 0; i < 64; i = i + 1) {
-            blk[i] = 0;
-        }
+        Array.Clear(blk, 0, 64);
 
         // Pass 2: rows (adds +128 level shift + 0.5 rounding, >> 17, clamp 0..255)
         for (int row = 0; row < 8; row = row + 1) {
@@ -333,10 +331,42 @@ internal static class JpegBaseline {
     // Decodes MCUs [mcuFirst, mcuEnd) of an interleaved scan straight into the
     // planes. preds holds one DC predictor per scan component.
     public static bool DecodeMcus(JpegBitReader rd, JpegDecoderState st, int[] scanCompIdx, int ns, int mcuCols, int[] zz, int mcuFirst, int mcuEnd, int[] preds, int[] blk, int[] tmp) {
+        if (mcuFirst >= mcuEnd) {
+            return true;
+        }
         int[] qt = st.QuantTables;
+        int my = mcuFirst / mcuCols;
+        int mx = mcuFirst - my * mcuCols;
+        if (ns == 3) {
+            JpegComponent c0 = st.Components[scanCompIdx[0]];
+            JpegComponent c1 = st.Components[scanCompIdx[1]];
+            JpegComponent c2 = st.Components[scanCompIdx[2]];
+            if (c0.H == 1 && c0.V == 1 && c1.H == 1 && c1.V == 1 && c2.H == 1 && c2.V == 1) {
+                byte[] p0 = c0.Plane; int s0 = c0.PlaneWidth; int q0 = c0.QuantId * 64;
+                int[] dc0 = st.DcTables[c0.DcTableId].Packed; int[] ac0 = st.AcTables[c0.AcTableId].Packed;
+                byte[] p1 = c1.Plane; int s1 = c1.PlaneWidth; int q1 = c1.QuantId * 64;
+                int[] dc1 = st.DcTables[c1.DcTableId].Packed; int[] ac1 = st.AcTables[c1.AcTableId].Packed;
+                byte[] p2 = c2.Plane; int s2 = c2.PlaneWidth; int q2 = c2.QuantId * 64;
+                int[] dc2 = st.DcTables[c2.DcTableId].Packed; int[] ac2 = st.AcTables[c2.AcTableId].Packed;
+                for (int m = mcuFirst; m < mcuEnd; m = m + 1) {
+                    int x8 = mx << 3;
+                    int y8 = my << 3;
+                    int k0 = JpegBaseline.DecodeBlock(rd, dc0, ac0, preds, 0, qt, q0, zz, blk);
+                    if (k0 < 0) { return false; }
+                    JpegBaseline.Idct(blk, tmp, p0, y8 * s0 + x8, s0, k0);
+                    int k1 = JpegBaseline.DecodeBlock(rd, dc1, ac1, preds, 1, qt, q1, zz, blk);
+                    if (k1 < 0) { return false; }
+                    JpegBaseline.Idct(blk, tmp, p1, y8 * s1 + x8, s1, k1);
+                    int k2 = JpegBaseline.DecodeBlock(rd, dc2, ac2, preds, 2, qt, q2, zz, blk);
+                    if (k2 < 0) { return false; }
+                    JpegBaseline.Idct(blk, tmp, p2, y8 * s2 + x8, s2, k2);
+                    mx = mx + 1;
+                    if (mx == mcuCols) { mx = 0; my = my + 1; }
+                }
+                return true;
+            }
+        }
         for (int m = mcuFirst; m < mcuEnd; m = m + 1) {
-            int my = m / mcuCols;
-            int mx = m - my * mcuCols;
             for (int si = 0; si < ns; si = si + 1) {
                 JpegComponent comp = st.Components[scanCompIdx[si]];
                 byte[] plane = comp.Plane;
@@ -357,6 +387,8 @@ internal static class JpegBaseline {
                     }
                 }
             }
+            mx = mx + 1;
+            if (mx == mcuCols) { mx = 0; my = my + 1; }
         }
         return true;
     }
