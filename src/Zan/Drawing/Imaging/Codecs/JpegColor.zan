@@ -10,17 +10,13 @@ using System.Threading;
 namespace Zan.Drawing.Imaging.Codecs;
 
 internal static class JpegColor {
-    private static int Clamp(int v) {
-        return v < 0 ? 0 : (v > 255 ? 255 : v);
-    }
-
     private static void WriteYcc(byte[] dst, int di, int yv, int cb, int cr) {
         int r = yv + ((91881 * cr + 32768) >> 16);
         int g = yv + ((-22554 * cb - 46802 * cr + 32768) >> 16);
         int b = yv + ((116130 * cb + 32768) >> 16);
-        dst[di] = (byte)JpegColor.Clamp(r);
-        dst[di + 1] = (byte)JpegColor.Clamp(g);
-        dst[di + 2] = (byte)JpegColor.Clamp(b);
+        dst[di] = (byte)DetMath.Clamp(r, 0, 255);
+        dst[di + 1] = (byte)DetMath.Clamp(g, 0, 255);
+        dst[di + 2] = (byte)DetMath.Clamp(b, 0, 255);
         dst[di + 3] = (byte)255;
     }
 
@@ -279,14 +275,14 @@ internal static class JpegColor {
                     int cb = c1 - 128;
                     int cr = c2 - 128;
                     // YCCK stores inverted CMY in YCbCr
-                    cr0 = 255 - JpegColor.Clamp(c0 + ((91881 * cr + 32768) >> 16));
-                    cg0 = 255 - JpegColor.Clamp(c0 + ((-22554 * cb - 46802 * cr + 32768) >> 16));
-                    cb0 = 255 - JpegColor.Clamp(c0 + ((116130 * cb + 32768) >> 16));
+                    cr0 = 255 - DetMath.Clamp(c0 + ((91881 * cr + 32768) >> 16), 0, 255);
+                    cg0 = 255 - DetMath.Clamp(c0 + ((-22554 * cb - 46802 * cr + 32768) >> 16), 0, 255);
+                    cb0 = 255 - DetMath.Clamp(c0 + ((116130 * cb + 32768) >> 16), 0, 255);
                 }
                 int di = rowDst + x * 4;
-                dst[di] = (byte)JpegColor.Clamp((cr0 * k + 127) / 255);
-                dst[di + 1] = (byte)JpegColor.Clamp((cg0 * k + 127) / 255);
-                dst[di + 2] = (byte)JpegColor.Clamp((cb0 * k + 127) / 255);
+                dst[di] = (byte)DetMath.Clamp((cr0 * k + 127) / 255, 0, 255);
+                dst[di + 1] = (byte)DetMath.Clamp((cg0 * k + 127) / 255, 0, 255);
+                dst[di + 2] = (byte)DetMath.Clamp((cb0 * k + 127) / 255, 0, 255);
                 dst[di + 3] = (byte)255;
             }
         }

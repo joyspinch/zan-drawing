@@ -691,12 +691,6 @@ public static class WebpCodec {
         return (ca << 24) | (cr << 16) | (cg << 8) | cb;
     }
 
-    private static int Clamp255(int v) {
-        if (v < 0) { return 0; }
-        if (v > 255) { return 255; }
-        return v;
-    }
-
     private static int AbsInt(int v) {
         return v < 0 ? -v : v;
     }
@@ -731,10 +725,10 @@ public static class WebpCodec {
     }
 
     private static uint ClampAddSubtractFull(uint left, uint top, uint topLeft) {
-        int a = WebpCodec.Clamp255((int)((left >> 24) & 255U) + (int)((top >> 24) & 255U) - (int)((topLeft >> 24) & 255U));
-        int r = WebpCodec.Clamp255((int)((left >> 16) & 255U) + (int)((top >> 16) & 255U) - (int)((topLeft >> 16) & 255U));
-        int g = WebpCodec.Clamp255((int)((left >> 8) & 255U) + (int)((top >> 8) & 255U) - (int)((topLeft >> 8) & 255U));
-        int b = WebpCodec.Clamp255((int)(left & 255U) + (int)(top & 255U) - (int)(topLeft & 255U));
+        int a = DetMath.Clamp((int)((left >> 24) & 255U) + (int)((top >> 24) & 255U) - (int)((topLeft >> 24) & 255U), 0, 255);
+        int r = DetMath.Clamp((int)((left >> 16) & 255U) + (int)((top >> 16) & 255U) - (int)((topLeft >> 16) & 255U), 0, 255);
+        int g = DetMath.Clamp((int)((left >> 8) & 255U) + (int)((top >> 8) & 255U) - (int)((topLeft >> 8) & 255U), 0, 255);
+        int b = DetMath.Clamp((int)(left & 255U) + (int)(top & 255U) - (int)(topLeft & 255U), 0, 255);
         return ((uint)a << 24) | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
     }
 
@@ -749,10 +743,10 @@ public static class WebpCodec {
         int tlg = (int)((topLeft >> 8) & 255U);
         int tlb = (int)(topLeft & 255U);
 
-        int a = WebpCodec.Clamp255(aa + (aa - tla) / 2);
-        int r = WebpCodec.Clamp255(ar + (ar - tlr) / 2);
-        int g = WebpCodec.Clamp255(ag + (ag - tlg) / 2);
-        int b = WebpCodec.Clamp255(ab + (ab - tlb) / 2);
+        int a = DetMath.Clamp(aa + (aa - tla) / 2, 0, 255);
+        int r = DetMath.Clamp(ar + (ar - tlr) / 2, 0, 255);
+        int g = DetMath.Clamp(ag + (ag - tlg) / 2, 0, 255);
+        int b = DetMath.Clamp(ab + (ab - tlb) / 2, 0, 255);
         return ((uint)a << 24) | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
     }
 

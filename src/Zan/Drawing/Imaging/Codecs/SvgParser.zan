@@ -982,12 +982,6 @@ public class SvgParser {
         return v;
     }
 
-    private static double Clamp01(double v) {
-        if (v < 0.0) { return 0.0; }
-        if (v > 1.0) { return 1.0; }
-        return v;
-    }
-
     // ---- 2D Affine Transform Parser ----
 
     internal static SvgMatrix ParseTransform(string expr) {
@@ -1097,7 +1091,7 @@ public class SvgParser {
                 }
             }
         } else if (key == "fill-opacity") {
-            st.FillOpacity = SvgParser.Clamp01(SvgParser.ParseLength(val, 1.0));
+            st.FillOpacity = DetMath.Clamp(SvgParser.ParseLength(val, 1.0), 0.0, 1.0);
         } else if (key == "fill-rule") {
             string low = SvgParser.TrimLowerAscii(val);
             st.FillRuleEvenOdd = (low == "evenodd");
@@ -1111,7 +1105,7 @@ public class SvgParser {
                 }
             }
         } else if (key == "stroke-opacity") {
-            st.StrokeOpacity = SvgParser.Clamp01(SvgParser.ParseLength(val, 1.0));
+            st.StrokeOpacity = DetMath.Clamp(SvgParser.ParseLength(val, 1.0), 0.0, 1.0);
         } else if (key == "stroke-width") {
             double sw = SvgParser.ParseLength(val, 1.0);
             st.StrokeWidth = sw >= 0.0 ? sw : 0.0;
@@ -1126,7 +1120,7 @@ public class SvgParser {
             else if (jn == "bevel") { st.StrokeLineJoin = 2; }
             else if (jn == "miter") { st.StrokeLineJoin = 0; }
         } else if (key == "opacity") {
-            st.Opacity = st.Opacity * SvgParser.Clamp01(SvgParser.ParseLength(val, 1.0));
+            st.Opacity = st.Opacity * DetMath.Clamp(SvgParser.ParseLength(val, 1.0), 0.0, 1.0);
         } else if (key == "display") {
             if (SvgParser.TrimLowerAscii(val) == "none") {
                 st.Visible = false;
