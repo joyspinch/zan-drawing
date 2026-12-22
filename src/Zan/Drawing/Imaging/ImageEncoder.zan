@@ -1,4 +1,5 @@
 using System;
+using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing.Imaging;
 
@@ -91,33 +92,7 @@ internal class ImageEncoder {
         0x00, 0x3F, 0x00
     };
 
-    private static byte[] PngSig = new byte[8] { 137, 80, 78, 71, 13, 10, 26, 10 };
-    private static byte[] TagIhdr = new byte[4] { 73, 72, 68, 82 };
-    private static byte[] TagIdat = new byte[4] { 73, 68, 65, 84 };
-    private static byte[] TagIend = new byte[4] { 73, 69, 78, 68 };
-
-    private static int[] LenBase = new int[29] {
-        3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,
-        35,43,51,59,67,83,99,115,131,163,195,227,258
-    };
-    private static int[] LenEb = new int[29] {
-        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,
-        3,3,3,3,4,4,4,4,5,5,5,5,0
-    };
-    private static int[] DistBase = new int[30] {
-        1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,
-        257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577
-    };
-    private static int[] DistEb = new int[30] {
-        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,
-        7,7,8,8,9,9,10,10,11,11,12,12,13,13
-    };
-
     // 启动期一次性预构建（只读、天然多线程安全）
-    private static uint[] Crc32Table = ImageEncoder.MakeCrc32Table();
-    private static uint[] DefLitCode = ImageEncoder.MakeDefLitCode();
-    private static int[] DefLitBits = ImageEncoder.MakeDefLitBits();
-    private static uint[] DefDistRev = ImageEncoder.MakeDefDistRev();
     private static int[] JpgBitLenTable = ImageEncoder.MakeJpgBitLenTable();
     private static JpgHuffTable HuffDcLum = ImageEncoder.BuildJpgHuff(ImageEncoder.DcLumBits, ImageEncoder.DcLumVals);
     private static JpgHuffTable HuffDcChr = ImageEncoder.BuildJpgHuff(ImageEncoder.DcChrBits, ImageEncoder.DcChrVals);
@@ -127,62 +102,6 @@ internal class ImageEncoder {
     private static bool DimensionsOk(int w, int h) {
         if (w <= 0 || h <= 0 || w > 32768 || h > 32768) return false;
         return (long)w * (long)h * 4L <= 2147483591L;
-    }
-
-    private static uint BitRev(uint v, int bits) {
-        uint r = 0u;
-        for (int i = 0; i < bits; i = i + 1) {
-            r = (r << 1) | (v & 1u);
-            v = v >> 1;
-        }
-        return r;
-    }
-
-    private static uint[] MakeCrc32Table() {
-        uint[] tbl = new uint[256];
-        for (uint i = 0u; i < 256u; i = i + 1u) {
-            uint c = i;
-            for (int k = 0; k < 8; k = k + 1) {
-                c = (c & 1u) != 0u ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-            }
-            tbl[(int)i] = c;
-        }
-        return tbl;
-    }
-
-    private static uint[] MakeDefLitCode() {
-        uint[] codes = new uint[288];
-        for (int sym = 0; sym < 288; sym = sym + 1) {
-            if (sym <= 143) {
-                codes[sym] = ImageEncoder.BitRev((uint)(0x30 + sym), 8);
-            } else if (sym <= 255) {
-                codes[sym] = ImageEncoder.BitRev((uint)(0x190 + (sym - 144)), 9);
-            } else if (sym <= 279) {
-                codes[sym] = ImageEncoder.BitRev((uint)(sym - 256), 7);
-            } else {
-                codes[sym] = ImageEncoder.BitRev((uint)(0xC0 + (sym - 280)), 8);
-            }
-        }
-        return codes;
-    }
-
-    private static int[] MakeDefLitBits() {
-        int[] bits = new int[288];
-        for (int sym = 0; sym < 288; sym = sym + 1) {
-            if (sym <= 143) bits[sym] = 8;
-            else if (sym <= 255) bits[sym] = 9;
-            else if (sym <= 279) bits[sym] = 7;
-            else bits[sym] = 8;
-        }
-        return bits;
-    }
-
-    private static uint[] MakeDefDistRev() {
-        uint[] rev = new uint[30];
-        for (int i = 0; i < 30; i = i + 1) {
-            rev[i] = ImageEncoder.BitRev((uint)i, 5);
-        }
-        return rev;
     }
 
     private static int[] MakeJpgBitLenTable() {
@@ -739,257 +658,41 @@ internal class ImageEncoder {
         return b.ToExactBytes();
     }
 
-    // ---- PNG (Sub 滤波 + 4096 哈希 LZ77 + Fixed Huffman Deflate) ----
-    private static uint PngCrc32(byte[] buf, int start, int len) {
-        uint[] tbl = ImageEncoder.Crc32Table;
-        uint c = 0xFFFFFFFFu;
-        int end = start + len;
-        for (int i = start; i < end; i = i + 1) {
-            c = tbl[(int)((c ^ (uint)buf[i]) & 0xFFu)] ^ (c >> 8);
-        }
-        return c ^ 0xFFFFFFFFu;
-    }
-
-    private static uint PngAdler32(Span<byte> buf, int len) {
-        uint s1 = 1u;
-        uint s2 = 0u;
-        int i = 0;
-        while (i < len) {
-            int chunk = len - i;
-            if (chunk > 5552) chunk = 5552;
-            int end = i + chunk;
-            while (i < end) {
-                s1 = s1 + (uint)buf[i];
-                s2 = s2 + s1;
-                i = i + 1;
-            }
-            s1 = s1 % 65521u;
-            s2 = s2 % 65521u;
-        }
-        return (s2 << 16) | s1;
-    }
-
-    private static void PngWriteChunk(EncBuf b, byte[] tag, byte[] payload, int len) {
-        b.PutBe32((uint)len);
-        int start = b.Len;
-        b.PutBytes(tag, 4);
-        if (len > 0 && payload != null) {
-            b.PutBytes(payload, len);
-        }
-        if (!b.Oom) {
-            uint crc = ImageEncoder.PngCrc32(b.Data, start, 4 + len);
-            b.PutBe32(crc);
-        }
-    }
-
+    // ---- PNG (单遍 ARGB32 -> RGBA Sub 滤波 + PngCodec 共享 Fixed-Huffman LZ77 封装) ----
     private static byte[] EncodePng(nint pixels, int w, int h, int stride) {
         long rowRawL = 1L + (long)w * 4L;
         long rawSizeL = rowRawL * (long)h;
         if (rawSizeL <= 0L || rawSizeL > 0x3FFFFFFFL) return null;
 
         int rowRaw = (int)rowRawL;
-        int n = (int)rawSizeL;
-        nint rawPtr = NativeMemory.Alloc(n);
-        if (rawPtr == 0) return null;
-
-        try {
-            Span<byte> raw = new Span<byte>(rawPtr, n);
-            // 单遍 ARGB32 -> RGBA + PNG Sub 滤波
-            for (int y = 0; y < h; y = y + 1) {
-                Span<uint> srow = new Span<uint>(pixels + (nint)((long)y * (long)stride * 4L), w);
-                int off = y * rowRaw;
-                raw[off] = 1; // Filter type 1 = Sub
-                int pr = 0;
-                int pg = 0;
-                int pb = 0;
-                int pa = 0;
-                int p = off + 1;
-                for (int x = 0; x < w; x = x + 1) {
-                    uint px = srow[x];
-                    int b = (int)(px & 0xFFu);
-                    int g = (int)((px >> 8) & 0xFFu);
-                    int r = (int)((px >> 16) & 0xFFu);
-                    int a = (int)((px >> 24) & 0xFFu);
-                    raw[p] = (byte)((r - pr) & 0xFF);
-                    raw[p + 1] = (byte)((g - pg) & 0xFF);
-                    raw[p + 2] = (byte)((b - pb) & 0xFF);
-                    raw[p + 3] = (byte)((a - pa) & 0xFF);
-                    pr = r;
-                    pg = g;
-                    pb = b;
-                    pa = a;
-                    p = p + 4;
-                }
+        byte[] raw = new byte[(int)rawSizeL];
+        for (int y = 0; y < h; y = y + 1) {
+            Span<uint> srow = new Span<uint>(pixels + (nint)((long)y * (long)stride * 4L), w);
+            int off = y * rowRaw;
+            raw[off] = 1;
+            int pr = 0;
+            int pg = 0;
+            int pb = 0;
+            int pa = 0;
+            int p = off + 1;
+            for (int x = 0; x < w; x = x + 1) {
+                uint px = srow[x];
+                int b = (int)(px & 0xFFu);
+                int g = (int)((px >> 8) & 0xFFu);
+                int r = (int)((px >> 16) & 0xFFu);
+                int a = (int)((px >> 24) & 0xFFu);
+                raw[p] = (byte)((r - pr) & 0xFF);
+                raw[p + 1] = (byte)((g - pg) & 0xFF);
+                raw[p + 2] = (byte)((b - pb) & 0xFF);
+                raw[p + 3] = (byte)((a - pa) & 0xFF);
+                pr = r;
+                pg = g;
+                pb = b;
+                pa = a;
+                p = p + 4;
             }
-
-            int initCap = n / 2 + 1024;
-            EncBuf zbuf = new EncBuf(initCap);
-            // zlib header: CMF=0x78 (deflate 32K), FLG=0x01
-            zbuf.Put1(0x78);
-            zbuf.Put1(0x01);
-
-            int[] head = new int[4096];
-            for (int i = 0; i < 4096; i = i + 1) head[i] = -1;
-
-            uint[] litCode = ImageEncoder.DefLitCode;
-            int[] litBits = ImageEncoder.DefLitBits;
-            uint[] distRev = ImageEncoder.DefDistRev;
-            int[] lb = ImageEncoder.LenBase;
-            int[] leb = ImageEncoder.LenEb;
-            int[] db = ImageEncoder.DistBase;
-            int[] deb = ImageEncoder.DistEb;
-
-            byte[] zdata = zbuf.Data;
-            int zlen = zbuf.Len;
-            int zcap = zbuf.Cap;
-            uint acc = 1u | (1u << 1); // BFINAL=1 (1 bit) + BTYPE=01 (2 bits)
-            int bcnt = 3;
-
-            int pos = 0;
-            while (pos < n) {
-                if (zlen + 16 > zcap) {
-                    zbuf.Len = zlen;
-                    zbuf.Reserve(16);
-                    if (zbuf.Oom) break;
-                    zdata = zbuf.Data;
-                    zcap = zbuf.Cap;
-                }
-                int bestLen = 0;
-                int bestDist = 0;
-                if (pos + 3 <= n) {
-                    uint h3 = ((uint)raw[pos] << 16) | ((uint)raw[pos + 1] << 8) | (uint)raw[pos + 2];
-                    int hv = (int)((h3 * 2654435761u) >>> 20);
-                    int prev = head[hv];
-                    head[hv] = pos;
-                    if (prev >= 0) {
-                        int dist = pos - prev;
-                        if (dist > 0 && dist <= 32768) {
-                            int maxL = n - pos;
-                            if (maxL > 258) maxL = 258;
-                            int l = 0;
-                            while (l < maxL && raw[prev + l] == raw[pos + l]) l = l + 1;
-                            if (l >= 3) {
-                                bestLen = l;
-                                bestDist = dist;
-                            }
-                        }
-                    }
-                }
-                if (bestLen >= 3) {
-                    int li = 0;
-                    while (li < 28 && bestLen >= lb[li + 1]) li = li + 1;
-                    int lsym = 257 + li;
-                    acc = acc | (litCode[lsym] << bcnt);
-                    bcnt = bcnt + litBits[lsym];
-                    while (bcnt >= 8) {
-                        zdata[zlen] = (byte)(acc & 0xFFu);
-                        zlen = zlen + 1;
-                        acc = acc >> 8;
-                        bcnt = bcnt - 8;
-                    }
-                    int le = leb[li];
-                    if (le > 0) {
-                        acc = acc | ((uint)(bestLen - lb[li]) << bcnt);
-                        bcnt = bcnt + le;
-                        while (bcnt >= 8) {
-                            zdata[zlen] = (byte)(acc & 0xFFu);
-                            zlen = zlen + 1;
-                            acc = acc >> 8;
-                            bcnt = bcnt - 8;
-                        }
-                    }
-                    int di = 0;
-                    while (di < 29 && bestDist >= db[di + 1]) di = di + 1;
-                    acc = acc | (distRev[di] << bcnt);
-                    bcnt = bcnt + 5;
-                    while (bcnt >= 8) {
-                        zdata[zlen] = (byte)(acc & 0xFFu);
-                        zlen = zlen + 1;
-                        acc = acc >> 8;
-                        bcnt = bcnt - 8;
-                    }
-                    int de = deb[di];
-                    if (de > 0) {
-                        acc = acc | ((uint)(bestDist - db[di]) << bcnt);
-                        bcnt = bcnt + de;
-                        while (bcnt >= 8) {
-                            zdata[zlen] = (byte)(acc & 0xFFu);
-                            zlen = zlen + 1;
-                            acc = acc >> 8;
-                            bcnt = bcnt - 8;
-                        }
-                    }
-
-                    int endM = pos + bestLen;
-                    pos = pos + 1;
-                    while (pos < endM && pos + 3 <= n) {
-                        uint h3 = ((uint)raw[pos] << 16) | ((uint)raw[pos + 1] << 8) | (uint)raw[pos + 2];
-                        head[(int)((h3 * 2654435761u) >>> 20)] = pos;
-                        pos = pos + 1;
-                    }
-                    pos = endM;
-                } else {
-                    int sym = (int)raw[pos];
-                    pos = pos + 1;
-                    acc = acc | (litCode[sym] << bcnt);
-                    bcnt = bcnt + litBits[sym];
-                    while (bcnt >= 8) {
-                        zdata[zlen] = (byte)(acc & 0xFFu);
-                        zlen = zlen + 1;
-                        acc = acc >> 8;
-                        bcnt = bcnt - 8;
-                    }
-                }
-            }
-
-            zbuf.Len = zlen;
-            zbuf.Reserve(16);
-            if (!zbuf.Oom) {
-                zdata = zbuf.Data;
-                acc = acc | (litCode[256] << bcnt); // EOB
-                bcnt = bcnt + litBits[256];
-                while (bcnt >= 8) {
-                    zdata[zlen] = (byte)(acc & 0xFFu);
-                    zlen = zlen + 1;
-                    acc = acc >> 8;
-                    bcnt = bcnt - 8;
-                }
-                if (bcnt > 0) {
-                    zdata[zlen] = (byte)(acc & 0xFFu);
-                    zlen = zlen + 1;
-                }
-                zbuf.Len = zlen;
-            }
-
-            uint adler = ImageEncoder.PngAdler32(raw, n);
-            zbuf.PutBe32(adler);
-            if (zbuf.Oom) return null;
-
-            EncBuf outBuf = new EncBuf(zbuf.Len + 128);
-            outBuf.PutBytes(ImageEncoder.PngSig, 8);
-
-            byte[] ihdr = new byte[13];
-            ihdr[0] = (byte)((w >> 24) & 0xFF);
-            ihdr[1] = (byte)((w >> 16) & 0xFF);
-            ihdr[2] = (byte)((w >> 8) & 0xFF);
-            ihdr[3] = (byte)(w & 0xFF);
-            ihdr[4] = (byte)((h >> 24) & 0xFF);
-            ihdr[5] = (byte)((h >> 16) & 0xFF);
-            ihdr[6] = (byte)((h >> 8) & 0xFF);
-            ihdr[7] = (byte)(h & 0xFF);
-            ihdr[8] = 8; // bit depth
-            ihdr[9] = 6; // RGBA
-            ihdr[10] = 0;
-            ihdr[11] = 0;
-            ihdr[12] = 0;
-
-            ImageEncoder.PngWriteChunk(outBuf, ImageEncoder.TagIhdr, ihdr, 13);
-            ImageEncoder.PngWriteChunk(outBuf, ImageEncoder.TagIdat, zbuf.Data, zbuf.Len);
-            ImageEncoder.PngWriteChunk(outBuf, ImageEncoder.TagIend, null, 0);
-            return outBuf.ToExactBytes();
-        } finally {
-            NativeMemory.Free(rawPtr);
         }
+        return PngCodec.PackFilteredPng(w, h, (byte)6, raw, true);
     }
 
     public static byte[] EncodeArgb(nint pixels, int w, int h, int stride, int format, int quality) {

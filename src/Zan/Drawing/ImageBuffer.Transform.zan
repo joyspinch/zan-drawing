@@ -70,7 +70,7 @@ public partial class ImageBuffer {
         if (this.IsEmpty) return new ImageBuffer(0, 0);
         ImageBuffer dst = new ImageBuffer(this.Height, this.Width);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 90);
+        ImagePixelOps.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 90);
         return dst;
     }
 
@@ -79,7 +79,7 @@ public partial class ImageBuffer {
         if (this.IsEmpty) return new ImageBuffer(0, 0);
         ImageBuffer dst = new ImageBuffer(this.Width, this.Height);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 180);
+        ImagePixelOps.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 180);
         return dst;
     }
 
@@ -88,7 +88,7 @@ public partial class ImageBuffer {
         if (this.IsEmpty) return new ImageBuffer(0, 0);
         ImageBuffer dst = new ImageBuffer(this.Height, this.Width);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 270);
+        ImagePixelOps.RotateArgb(this.Pixels, this.Width, this.Height, dst.Pixels, 270);
         return dst;
     }
 
@@ -98,7 +98,7 @@ public partial class ImageBuffer {
         if ((long)newWidth * (long)newHeight * 4L > 2147483591L) return new ImageBuffer(0, 0);
         ImageBuffer dst = new ImageBuffer(newWidth, newHeight);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 0);
+        ImagePixelOps.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 0);
         return dst;
     }
 
@@ -108,7 +108,7 @@ public partial class ImageBuffer {
         if ((long)newWidth * (long)newHeight * 4L > 2147483591L) return new ImageBuffer(0, 0);
         ImageBuffer dst = new ImageBuffer(newWidth, newHeight);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 2);
+        ImagePixelOps.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 2);
         return dst;
     }
 
@@ -164,7 +164,7 @@ public partial class ImageBuffer {
         }
         ImageBuffer dst = new ImageBuffer(newWidth, newHeight);
         if (dst.Pixels == 0) return dst;
-        Zan.Drawing.Imaging.ImageCodec.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 3);
+        ImagePixelOps.ResizeArgb(this.Pixels, this.Width, this.Height, dst.Pixels, newWidth, newHeight, 3);
         return dst;
     }
 
@@ -173,7 +173,7 @@ public partial class ImageBuffer {
         if (this.IsEmpty || contrastPercent == 0) return;
         long pixels = (long)this.Width * (long)this.Height;
         if (pixels <= 0L || pixels * 4L > 2147483647L) return;
-        Zan.Drawing.Imaging.ImageCodec.ColorAdjustArgb(this.Pixels, (int)pixels, contrastPercent, 0, false);
+        ImagePixelOps.ColorAdjustArgb(this.Pixels, (int)pixels, contrastPercent, 0, false);
     }
 
     // 调整饱和度（saturationPercent: -100..200，原生 C 定点数加速）。保留 Alpha。
@@ -181,7 +181,7 @@ public partial class ImageBuffer {
         if (this.IsEmpty || saturationPercent == 0) return;
         long pixels = (long)this.Width * (long)this.Height;
         if (pixels <= 0L || pixels * 4L > 2147483647L) return;
-        Zan.Drawing.Imaging.ImageCodec.ColorAdjustArgb(this.Pixels, (int)pixels, 0, saturationPercent, false);
+        ImagePixelOps.ColorAdjustArgb(this.Pixels, (int)pixels, 0, saturationPercent, false);
     }
 
     // 复古棕褐色滤镜（Sepia），保留 Alpha（32 位整像素 4 路展开：访存与边界检查降为 1/3）。
@@ -249,7 +249,7 @@ public partial class ImageBuffer {
     public void Sharpen(int strength) {
         if (this.IsEmpty || this.Width < 3 || this.Height < 3 || strength <= 0) return;
         if (strength > 100) strength = 100;
-        Zan.Drawing.Imaging.ImageCodec.SharpenArgb(this.Pixels, this.Width, this.Height, strength);
+        ImagePixelOps.SharpenArgb(this.Pixels, this.Width, this.Height, strength);
     }
 
     private static byte ClampInt(int v) {

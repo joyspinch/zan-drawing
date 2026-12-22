@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Zan.Drawing.Imaging;
+using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing;
 
@@ -9,39 +10,39 @@ public partial class ImageBuffer {
     // 不占用 GUI 全局图像缓存，天然支持多线程批处理。失败返回空缓冲（Width == 0）。
     public static ImageBuffer FromFile(string path) {
         if (path == null || path == "") return new ImageBuffer(0, 0);
-        nint handle = ImageCodec.AnimOpenFile(path);
+        nint handle = ImageCacheEngine.AnimOpenFile(path);
         if (handle == 0) return new ImageBuffer(0, 0);
         try {
             return ImageBuffer.FromAnimHandle(handle, 0);
         } finally {
-            ImageCodec.AnimClose(handle);
+            ImageCacheEngine.AnimClose(handle);
         }
     }
 
     // 从内存字节解码受支持静态图。失败返回空缓冲（Width == 0）。
     public static ImageBuffer FromBytes(byte[] data) {
         if (data == null || data.Length <= 0) return new ImageBuffer(0, 0);
-        nint handle = ImageCodec.AnimOpenMem(data, data.Length);
+        nint handle = ImageCacheEngine.AnimOpenMem(data, data.Length);
         if (handle == 0) return new ImageBuffer(0, 0);
         try {
             return ImageBuffer.FromAnimHandle(handle, 0);
         } finally {
-            ImageCodec.AnimClose(handle);
+            ImageCacheEngine.AnimClose(handle);
         }
     }
 
     // 从已加载到 ImageCodec 缓存的图像 key（含 "mem:" 与 SVG）拷贝像素。
     public static ImageBuffer FromImageKey(string key) {
         if (key == null || key == "") return new ImageBuffer(0, 0);
-        int w = ImageCodec.Width(key);
-        int h = ImageCodec.Height(key);
+        int w = ImageCacheEngine.Width(key);
+        int h = ImageCacheEngine.Height(key);
         if (w <= 0 || h <= 0) return new ImageBuffer(0, 0);
         long pixelsL = (long)w * (long)h;
         if (pixelsL <= 0L || pixelsL * 4L > 2147483591L) return new ImageBuffer(0, 0);
         int pixels = (int)pixelsL;
         ImageBuffer buf = new ImageBuffer(w, h);
         if (buf.Pixels == 0) return buf;
-        int copied = ImageCodec.CopyArgb(key, buf.Pixels, pixels);
+        int copied = ImageCacheEngine.CopyArgb(key, buf.Pixels, pixels);
         if (copied != pixels) {
             buf.Dispose();
             return new ImageBuffer(0, 0);
@@ -51,15 +52,15 @@ public partial class ImageBuffer {
 
     internal static ImageBuffer FromAnimHandle(nint handle, int frameIndex) {
         if (handle == 0 || frameIndex < 0) return new ImageBuffer(0, 0);
-        int w = ImageCodec.AnimWidth(handle);
-        int h = ImageCodec.AnimHeight(handle);
+        int w = ImageCacheEngine.AnimWidth(handle);
+        int h = ImageCacheEngine.AnimHeight(handle);
         if (w <= 0 || h <= 0) return new ImageBuffer(0, 0);
         long pixelsL = (long)w * (long)h;
         if (pixelsL <= 0L || pixelsL * 4L > 2147483591L) return new ImageBuffer(0, 0);
         int pixels = (int)pixelsL;
         ImageBuffer buf = new ImageBuffer(w, h);
         if (buf.Pixels == 0) return buf;
-        int copied = ImageCodec.AnimCopyFrame(handle, frameIndex, buf.Pixels, pixels);
+        int copied = ImageCacheEngine.AnimCopyFrame(handle, frameIndex, buf.Pixels, pixels);
         if (copied != pixels) {
             buf.Dispose();
             return new ImageBuffer(0, 0);
@@ -101,13 +102,13 @@ public partial class ImageBuffer {
     // 注册/替换到 ImageCodec 内存键（必须以 "mem:" 开头），供 GUI Canvas 直接渲染。
     public bool RegisterAsImageKey(string memKey) {
         if (this.IsEmpty || memKey == null || !memKey.StartsWith("mem:")) return false;
-        return ImageCodec.RegisterArgb(memKey, this.Pixels, this.Width, this.Height, this.Width) == this.Width;
+        return ImageCacheEngine.RegisterArgb(memKey, this.Pixels, this.Width, this.Height, this.Width) == this.Width;
     }
 
     // 编码为 PNG 字节数组（8-bit RGBA，原生 C11 Sub 滤波 + 快速 LZ77 Deflate 加速）。
     public byte[] ToPngBytes() {
         if (this.IsEmpty) return null;
-        return ImageCodec.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)ImageFormat.Png, 100);
+        return ImageEncoder.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)ImageFormat.Png, 100);
     }
 
     // 编码为 JPEG 字节数组（quality: 1..100，推荐 85）。
@@ -118,7 +119,7 @@ public partial class ImageBuffer {
     // 按指定格式编码为字节数组（全部直通原生 C 编码器）。
     public byte[] ToBytes(ImageFormat format, int quality) {
         if (this.IsEmpty) return null;
-        return ImageCodec.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)format, quality);
+        return ImageEncoder.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)format, quality);
     }
 
     // 根据扩展名自动推导编码格式保存文件（默认 JPEG 质量 90）。

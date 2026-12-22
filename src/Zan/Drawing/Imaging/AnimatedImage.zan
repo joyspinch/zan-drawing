@@ -1,4 +1,5 @@
 using System;
+using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing.Imaging;
 
@@ -12,9 +13,9 @@ public class AnimatedImage : IDisposable {
 
     private AnimatedImage(nint handle) {
         this.handle = handle;
-        this.Width = ImageCodec.AnimWidth(handle);
-        this.Height = ImageCodec.AnimHeight(handle);
-        this.FrameCount = ImageCodec.AnimFrameCount(handle);
+        this.Width = ImageCacheEngine.AnimWidth(handle);
+        this.Height = ImageCacheEngine.AnimHeight(handle);
+        this.FrameCount = ImageCacheEngine.AnimFrameCount(handle);
     }
 
     public bool IsValid {
@@ -26,13 +27,13 @@ public class AnimatedImage : IDisposable {
     }
 
     public static AnimatedImage FromFile(string path) {
-        nint h = ImageCodec.AnimOpenFile(path);
+        nint h = ImageCacheEngine.AnimOpenFile(path);
         return h == 0 ? null : new AnimatedImage(h);
     }
 
     public static AnimatedImage FromBytes(byte[] data) {
         if (data == null || data.Length <= 0) return null;
-        nint h = ImageCodec.AnimOpenMem(data, data.Length);
+        nint h = ImageCacheEngine.AnimOpenMem(data, data.Length);
         return h == 0 ? null : new AnimatedImage(h);
     }
 
@@ -40,7 +41,7 @@ public class AnimatedImage : IDisposable {
     public int GetFrameDelayMs(int index) {
         lock (this) {
             if (this.handle == 0 || index < 0 || index >= this.FrameCount) return 0;
-            return ImageCodec.AnimFrameDelayMs(this.handle, index);
+            return ImageCacheEngine.AnimFrameDelayMs(this.handle, index);
         }
     }
 
@@ -65,14 +66,14 @@ public class AnimatedImage : IDisposable {
             long expectedL = (long)this.Width * (long)this.Height;
             if (expectedL <= 0L || expectedL * 4L > 2147483591L) return false;
             int expected = (int)expectedL;
-            return ImageCodec.AnimCopyFrame(this.handle, index, dst.Pixels, expected) == expected;
+            return ImageCacheEngine.AnimCopyFrame(this.handle, index, dst.Pixels, expected) == expected;
         }
     }
 
     public void Dispose() {
         lock (this) {
             if (this.handle != 0) {
-                ImageCodec.AnimClose(this.handle);
+                ImageCacheEngine.AnimClose(this.handle);
                 this.handle = 0;
             }
         }

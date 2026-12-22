@@ -42,61 +42,28 @@ public static class ImageCacheEngine {
     private static bool asyncWorkerStarted = false;
 #endif
 
-    private static void AcquireStateLock() {
+    private static void AcquireSpin(ref int slot) {
         while (true) {
-            if (Atomic.Load(ref ImageCacheEngine.stateLock, MemoryOrder.Relaxed) == 0 &&
-                Atomic.CompareExchangeBool(ref ImageCacheEngine.stateLock, 0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)) {
+            if (Atomic.Load(ref slot, MemoryOrder.Relaxed) == 0 &&
+                Atomic.CompareExchangeBool(ref slot, 0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)) {
                 return;
             }
             Atomic.Pause();
         }
     }
 
-    private static void ReleaseStateLock() {
-        Atomic.Store(ref ImageCacheEngine.stateLock, 0, MemoryOrder.Release);
+    private static void ReleaseSpin(ref int slot) {
+        Atomic.Store(ref slot, 0, MemoryOrder.Release);
     }
 
-    private static void AcquireMemLock() {
-        while (true) {
-            if (Atomic.Load(ref ImageCacheEngine.memLock, MemoryOrder.Relaxed) == 0 &&
-                Atomic.CompareExchangeBool(ref ImageCacheEngine.memLock, 0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)) {
-                return;
-            }
-            Atomic.Pause();
-        }
-    }
-
-    private static void ReleaseMemLock() {
-        Atomic.Store(ref ImageCacheEngine.memLock, 0, MemoryOrder.Release);
-    }
-
-    private static void AcquireAsyncLock() {
-        while (true) {
-            if (Atomic.Load(ref ImageCacheEngine.asyncLock, MemoryOrder.Relaxed) == 0 &&
-                Atomic.CompareExchangeBool(ref ImageCacheEngine.asyncLock, 0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)) {
-                return;
-            }
-            Atomic.Pause();
-        }
-    }
-
-    private static void ReleaseAsyncLock() {
-        Atomic.Store(ref ImageCacheEngine.asyncLock, 0, MemoryOrder.Release);
-    }
-
-    private static void AcquireAnimLock() {
-        while (true) {
-            if (Atomic.Load(ref ImageCacheEngine.animLock, MemoryOrder.Relaxed) == 0 &&
-                Atomic.CompareExchangeBool(ref ImageCacheEngine.animLock, 0, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed)) {
-                return;
-            }
-            Atomic.Pause();
-        }
-    }
-
-    private static void ReleaseAnimLock() {
-        Atomic.Store(ref ImageCacheEngine.animLock, 0, MemoryOrder.Release);
-    }
+    private static void AcquireStateLock() { ImageCacheEngine.AcquireSpin(ref ImageCacheEngine.stateLock); }
+    private static void ReleaseStateLock() { ImageCacheEngine.ReleaseSpin(ref ImageCacheEngine.stateLock); }
+    private static void AcquireMemLock() { ImageCacheEngine.AcquireSpin(ref ImageCacheEngine.memLock); }
+    private static void ReleaseMemLock() { ImageCacheEngine.ReleaseSpin(ref ImageCacheEngine.memLock); }
+    private static void AcquireAsyncLock() { ImageCacheEngine.AcquireSpin(ref ImageCacheEngine.asyncLock); }
+    private static void ReleaseAsyncLock() { ImageCacheEngine.ReleaseSpin(ref ImageCacheEngine.asyncLock); }
+    private static void AcquireAnimLock() { ImageCacheEngine.AcquireSpin(ref ImageCacheEngine.animLock); }
+    private static void ReleaseAnimLock() { ImageCacheEngine.ReleaseSpin(ref ImageCacheEngine.animLock); }
 
     private static void EnsureCacheInitialized() {
         if (ImageCacheEngine.fileCache == null) {

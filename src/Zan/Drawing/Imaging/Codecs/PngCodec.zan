@@ -395,7 +395,6 @@ public class PngCodec {
     private const uint ChunkIdat = 0x49444154U;
     private const uint ChunkIend = 0x49454E44U;
 
-    private static uint[] s_crcTable = PngCodec.MakeCrcTable();
     private static int[] s_lenBase = new int[] {
         3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
         35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
@@ -415,30 +414,28 @@ public class PngCodec {
     private static int[] s_clOrder = new int[] {
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
     };
-    private static uint[] s_fixedLitCode = PngCodec.MakeFixedLitCodes();
-    private static int[] s_fixedLitLen = PngCodec.MakeFixedLitLens();
-    private static uint[] s_fixedDistCode = PngCodec.MakeFixedDistCodes();
-    private static int[] s_lenSym = PngCodec.MakeLenSymTable();
-    private static int[] s_distSymLo = PngCodec.MakeDistSymLoTable();
-    private static int[] s_distSymHi = PngCodec.MakeDistSymHiTable();
+    private static object s_encodeLock = new object();
+    private static uint[] s_fixedLitCode;
+    private static int[] s_fixedLitLen;
+    private static uint[] s_fixedDistCode;
+    private static int[] s_lenSym;
+    private static int[] s_distSymLo;
+    private static int[] s_distSymHi;
+
+    private static void EnsureEncodeTables() {
+        if (PngCodec.s_distSymHi != null) { return; }
+        lock (PngCodec.s_encodeLock) {
+            if (PngCodec.s_distSymHi != null) { return; }
+            PngCodec.s_fixedLitCode = PngCodec.MakeFixedLitCodes();
+            PngCodec.s_fixedLitLen = PngCodec.MakeFixedLitLens();
+            PngCodec.s_fixedDistCode = PngCodec.MakeFixedDistCodes();
+            PngCodec.s_lenSym = PngCodec.MakeLenSymTable();
+            PngCodec.s_distSymLo = PngCodec.MakeDistSymLoTable();
+            PngCodec.s_distSymHi = PngCodec.MakeDistSymHiTable();
+        }
+    }
     private static PngHuffTable s_fixedLitHuff = PngCodec.MakeFixedLitHuff();
     private static PngHuffTable s_fixedDistHuff = PngCodec.MakeFixedDistHuff();
-
-    private static uint[] MakeCrcTable() {
-        uint[] tbl = new uint[256];
-        for (uint n = 0U; n < 256U; n = n + 1U) {
-            uint c = n;
-            for (int k = 0; k < 8; k = k + 1) {
-                if ((c & 1U) != 0U) {
-                    c = 0xEDB88320U ^ (c >> 1);
-                } else {
-                    c = c >> 1;
-                }
-            }
-            tbl[(int)n] = c;
-        }
-        return tbl;
-    }
 
     private static uint[] MakeFixedLitCodes() {
         uint[] codes = new uint[288];
@@ -540,7 +537,7 @@ public class PngCodec {
         return h;
     }
 
-    private static uint ComputeCrc32(uint[] tbl, byte[] data, int offset, int length) {
+    private static uint ComputeCrc32(byte[] data, int offset, int length) {
         return (uint)Buffer.Crc32(data, offset, length);
     }
 
@@ -1192,7 +1189,6 @@ public class PngCodec {
         if (!PngCodec.IsPng(data) || data.Length < 33) {
             return null;
         }
-        uint[] crcTable = PngCodec.s_crcTable;
         PngHeaderInfo info = new PngHeaderInfo();
         bool hasIhdr = false;
         bool seenIend = false;
@@ -1214,7 +1210,7 @@ public class PngCodec {
             uint chunkType = PngCodec.ReadUInt32BE(data, pos + 4);
             int dataStart = pos + 8;
             uint storedCrc = PngCodec.ReadUInt32BE(data, dataStart + chunkLen);
-            uint calcCrc = PngCodec.ComputeCrc32(crcTable, data, pos + 4, chunkLen + 4);
+            uint calcCrc = PngCodec.ComputeCrc32(data, pos + 4, chunkLen + 4);
             if (storedCrc != calcCrc) {
                 return null;
             }
@@ -1614,6 +1610,7 @@ public class PngCodec {
     }
 
     private static PngByteWriter DeflateFixedZlibBuf(byte[] raw) {
+        PngCodec.EnsureEncodeTables();
         int n = raw.Length;
         PngBitWriter bw = new PngBitWriter(n / 2 + 64);
         bw.Output.WriteByte((byte)0x78);
@@ -1710,56 +1707,33 @@ public class PngCodec {
         return bw.Output;
     }
 
-    private static void WriteChunk(PngByteWriter outW, uint[] crcTable, uint chunkType, byte[] payload, int payloadOffset, int payloadLen) {
+    private static void WriteChunk(PngByteWriter outW, uint chunkType, byte[] payload, int payloadOffset, int payloadLen) {
         outW.WriteUInt32BE((uint)payloadLen);
         int typeStart = outW.Length;
         outW.WriteUInt32BE(chunkType);
         if (payloadLen > 0 && payload != null) {
             outW.WriteBytes(payload, payloadOffset, payloadLen);
         }
-        uint crc = PngCodec.ComputeCrc32(crcTable, outW.Data, typeStart, 4 + payloadLen);
+        uint crc = PngCodec.ComputeCrc32(outW.Data, typeStart, 4 + payloadLen);
         outW.WriteUInt32BE(crc);
     }
 
-    public static byte[] Encode(DecodedImage img) {
-        return PngCodec.Encode(img, true);
-    }
-
-    public static byte[] Encode(DecodedImage img, bool compress) {
-        if (img == null || !img.IsValid()) {
-            return null;
-        }
-        DecodedImage straight = img;
-        if (img.IsPremultiplied) {
-            straight = img.Clone();
-            straight.UnpremultiplyAlpha();
-        }
-
-        byte[] filtered = PngCodec.FilterImageScanlines(straight);
+    internal static byte[] PackFilteredPng(int width, int height, byte colorType, byte[] filtered, bool compress) {
+        if (filtered == null) { return null; }
         PngByteWriter zlibBuf = compress
             ? PngCodec.DeflateFixedZlibBuf(filtered)
             : PngCodec.DeflateStoredZlibBuf(filtered);
-        if (zlibBuf == null) {
-            return null;
-        }
+        if (zlibBuf == null) { return null; }
         byte[] zlibData = zlibBuf.Data;
         int zlibLen = zlibBuf.Length;
 
-        uint[] crcTable = PngCodec.s_crcTable;
         PngByteWriter outW = new PngByteWriter(zlibLen + 64);
-
-        outW.WriteByte((byte)137);
-        outW.WriteByte((byte)80);
-        outW.WriteByte((byte)78);
-        outW.WriteByte((byte)71);
-        outW.WriteByte((byte)13);
-        outW.WriteByte((byte)10);
-        outW.WriteByte((byte)26);
-        outW.WriteByte((byte)10);
+        outW.WriteUInt32BE(0x89504E47U);
+        outW.WriteUInt32BE(0x0D0A1A0AU);
 
         byte[] ihdr = new byte[13];
-        uint wU = (uint)straight.Width;
-        uint hU = (uint)straight.Height;
+        uint wU = (uint)width;
+        uint hU = (uint)height;
         ihdr[0] = (byte)((wU >> 24) & 255U);
         ihdr[1] = (byte)((wU >> 16) & 255U);
         ihdr[2] = (byte)((wU >> 8) & 255U);
@@ -1769,23 +1743,31 @@ public class PngCodec {
         ihdr[6] = (byte)((hU >> 8) & 255U);
         ihdr[7] = (byte)(hU & 255U);
         ihdr[8] = (byte)8;
-        ihdr[9] = (byte)6;
-        ihdr[10] = (byte)0;
-        ihdr[11] = (byte)0;
-        ihdr[12] = (byte)0;
-        PngCodec.WriteChunk(outW, crcTable, PngCodec.ChunkIhdr, ihdr, 0, 13);
+        ihdr[9] = colorType;
+        PngCodec.WriteChunk(outW, PngCodec.ChunkIhdr, ihdr, 0, 13);
 
         int idatOff = 0;
         while (idatOff < zlibLen) {
             int seg = zlibLen - idatOff;
-            if (seg > 65536) {
-                seg = 65536;
-            }
-            PngCodec.WriteChunk(outW, crcTable, PngCodec.ChunkIdat, zlibData, idatOff, seg);
+            if (seg > 65536) { seg = 65536; }
+            PngCodec.WriteChunk(outW, PngCodec.ChunkIdat, zlibData, idatOff, seg);
             idatOff = idatOff + seg;
         }
-
-        PngCodec.WriteChunk(outW, crcTable, PngCodec.ChunkIend, null, 0, 0);
+        PngCodec.WriteChunk(outW, PngCodec.ChunkIend, null, 0, 0);
         return outW.ToArray();
+    }
+
+    public static byte[] Encode(DecodedImage img) {
+        return PngCodec.Encode(img, true);
+    }
+
+    public static byte[] Encode(DecodedImage img, bool compress) {
+        if (img == null || !img.IsValid()) { return null; }
+        DecodedImage straight = img;
+        if (img.IsPremultiplied) {
+            straight = img.Clone();
+            straight.UnpremultiplyAlpha();
+        }
+        return PngCodec.PackFilteredPng(straight.Width, straight.Height, (byte)6, PngCodec.FilterImageScanlines(straight), compress);
     }
 }
