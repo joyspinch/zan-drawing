@@ -4,7 +4,7 @@ using System;
 
 namespace Zan.Drawing.Imaging.Codecs;
 
-public static class PnmCodec {
+internal static class PnmCodec {
     private static bool IsSpace(int b) {
         return b == 32 || b == 9 || b == 10 || b == 13;
     }

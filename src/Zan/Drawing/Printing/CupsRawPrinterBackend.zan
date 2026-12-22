@@ -9,7 +9,7 @@ namespace Zan.Drawing.Printing;
 // CUPS 没有逐页的 spooler API：把 RAW 字节流收集到临时文件，
 // EndDoc 时用 `lp -o raw` 整份提交（-o raw 让 CUPS 跳过过滤链，
 // 字节原样送给打印机，与 Windows 的 RAW 数据类型一致）。
-public class CupsRawPrinterBackend : IRawPrinterBackend {
+internal class CupsRawPrinterBackend : IRawPrinterBackend {
     public string printer;
     public string document;
     public string spoolPath;

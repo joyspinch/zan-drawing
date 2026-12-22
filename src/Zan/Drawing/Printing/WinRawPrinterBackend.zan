@@ -7,7 +7,7 @@ namespace Zan.Drawing.Printing;
 #if WINDOWS
 // winspool RAW 后端：协议各步一一对应 OpenPrinterW/
 // StartDocPrinterW/WritePrinter 等 spooler 调用。
-public class WinRawPrinterBackend : IRawPrinterBackend {
+internal class WinRawPrinterBackend : IRawPrinterBackend {
     public nint handle;
 
     // OpenPrinterW 打开打印机；调用成功且句柄非 0 才返回 true。
