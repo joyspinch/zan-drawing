@@ -514,6 +514,7 @@ public class SvgParser {
     private const double Pi = 3.14159265358979323846;
     private const double Kappa = 0.5522847498307936;
 
+    private static string tableLock = "Zan.Drawing.Imaging.Codecs.SvgParser.tableLock";
     private static Dictionary<string, uint> namedColors;
     private static double[] diskCos14;
     private static double[] diskSin14;
@@ -728,10 +729,15 @@ public class SvgParser {
     }
 
     private static Dictionary<string, uint> GetNamedColorMap() {
-        if (SvgParser.namedColors != null) {
-            return SvgParser.namedColors;
+        Dictionary<string, uint> cached = SvgParser.namedColors;
+        if (cached != null) {
+            return cached;
         }
-        Dictionary<string, uint> m = new Dictionary<string, uint>(128);
+        lock (SvgParser.tableLock) {
+            if (SvgParser.namedColors != null) {
+                return SvgParser.namedColors;
+            }
+            Dictionary<string, uint> m = new Dictionary<string, uint>(128);
         m["black"] = 0x000000FFU;
         m["white"] = 0xFFFFFFFFU;
         m["red"] = 0xFF0000FFU;
@@ -804,8 +810,9 @@ public class SvgParser {
         m["gainsboro"] = 0xDCDCDCFFU;
         m["rebeccapurple"] = 0x663399FFU;
         m["transparent"] = 0x00000000U;
-        SvgParser.namedColors = m;
-        return m;
+            SvgParser.namedColors = m;
+            return m;
+        }
     }
 
     private static bool LookupNamedColor(string name, out uint rgba) {
@@ -1649,27 +1656,32 @@ public class SvgParser {
     // ---- Stroke Expansion to Filled Polygons ----
 
     private static void EnsureDiskTables() {
-        if (SvgParser.diskCos14 != null) {
+        if (SvgParser.diskSin20 != null) {
             return;
         }
-        double[] c14 = new double[14];
-        double[] s14 = new double[14];
-        for (int k = 0; k < 14; k = k + 1) {
-            double ang = (2.0 * SvgParser.Pi * (double)k) / 14.0;
-            c14[k] = Math.Cos(ang);
-            s14[k] = Math.Sin(ang);
+        lock (SvgParser.tableLock) {
+            if (SvgParser.diskSin20 != null) {
+                return;
+            }
+            double[] c14 = new double[14];
+            double[] s14 = new double[14];
+            for (int k = 0; k < 14; k = k + 1) {
+                double ang = (2.0 * SvgParser.Pi * (double)k) / 14.0;
+                c14[k] = Math.Cos(ang);
+                s14[k] = Math.Sin(ang);
+            }
+            double[] c20 = new double[20];
+            double[] s20 = new double[20];
+            for (int k = 0; k < 20; k = k + 1) {
+                double ang = (2.0 * SvgParser.Pi * (double)k) / 20.0;
+                c20[k] = Math.Cos(ang);
+                s20[k] = Math.Sin(ang);
+            }
+            SvgParser.diskCos14 = c14;
+            SvgParser.diskSin14 = s14;
+            SvgParser.diskCos20 = c20;
+            SvgParser.diskSin20 = s20;
         }
-        double[] c20 = new double[20];
-        double[] s20 = new double[20];
-        for (int k = 0; k < 20; k = k + 1) {
-            double ang = (2.0 * SvgParser.Pi * (double)k) / 20.0;
-            c20[k] = Math.Cos(ang);
-            s20[k] = Math.Sin(ang);
-        }
-        SvgParser.diskCos14 = c14;
-        SvgParser.diskSin14 = s14;
-        SvgParser.diskCos20 = c20;
-        SvgParser.diskSin20 = s20;
     }
 
     private static void EmitRoundDiskEdges(SvgRasterScratch scratch, double cx, double cy, double radius, ref double minY, ref double maxY) {
