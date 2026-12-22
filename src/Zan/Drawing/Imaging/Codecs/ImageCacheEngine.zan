@@ -743,15 +743,23 @@ public static class ImageCacheEngine {
         if (pix == 0) {
             return 0;
         }
-        int cap = ImageCacheEngine.ResolveDimCap(maxDim, true);
-        pix = ImageCacheEngine.ClampArgbDimensions(pix, w, h, cap, out w, out h);
+        bool adopted = false;
+        try {
+            int cap = ImageCacheEngine.ResolveDimCap(maxDim, true);
+            pix = ImageCacheEngine.ClampArgbDimensions(pix, w, h, cap, out w, out h);
 
-        ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
-        int outW = ImageCacheEngine.memCache.Widths[slot];
-        ImageCacheEngine.ReleaseMemLock();
-        return outW;
+            ImageCacheEngine.AcquireMemLock();
+            try {
+                ImageCacheEngine.EnsureMemCacheInitialized();
+                int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
+                adopted = true;
+                return ImageCacheEngine.memCache.Widths[slot];
+            } finally {
+                ImageCacheEngine.ReleaseMemLock();
+            }
+        } finally {
+            if (!adopted && pix != 0) { NativeMemory.Free(pix); }
+        }
     }
 
     public static int LoadMemString(string key, string data, int len) {
@@ -793,12 +801,17 @@ public static class ImageCacheEngine {
             return 0;
         }
 
+        bool adopted = false;
         ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
-        int outW = ImageCacheEngine.memCache.Widths[slot];
-        ImageCacheEngine.ReleaseMemLock();
-        return outW;
+        try {
+            ImageCacheEngine.EnsureMemCacheInitialized();
+            int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
+            adopted = true;
+            return ImageCacheEngine.memCache.Widths[slot];
+        } finally {
+            ImageCacheEngine.ReleaseMemLock();
+            if (!adopted && pix != 0) { NativeMemory.Free(pix); }
+        }
     }
 
     public static int LoadSvgBytes(string key, byte[] svg, int len, int rasterW, int rasterH) {
@@ -847,33 +860,42 @@ public static class ImageCacheEngine {
         if (copy == 0) {
             return 0;
         }
-        if (stride == w) {
-            NativeMemory.Copy(copy, pixels, w * h * 4);
-        } else {
-            long srcStrideBytes = (long)stride * 4L;
-            long dstStrideBytes = (long)rowBytes;
-            for (int row = 0; row < h; row = row + 1) {
-                NativeMemory.Copy(copy + (nint)((long)row * dstStrideBytes),
-                                  pixels + (nint)((long)row * srcStrideBytes),
-                                  rowBytes);
+        bool adopted = false;
+        try {
+            if (stride == w) {
+                NativeMemory.Copy(copy, pixels, w * h * 4);
+            } else {
+                long srcStrideBytes = (long)stride * 4L;
+                long dstStrideBytes = (long)rowBytes;
+                for (int row = 0; row < h; row = row + 1) {
+                    NativeMemory.Copy(copy + (nint)((long)row * dstStrideBytes),
+                                      pixels + (nint)((long)row * srcStrideBytes),
+                                      rowBytes);
+                }
             }
-        }
 
-        ulong hash = ImageCacheEngine.HashKey(key);
-        ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int existing = ImageCacheEngine.memCache.FindSlot(key, hash);
-        if (existing >= 0) {
-            nint oldPix = ImageCacheEngine.memCache.PixelPtrs[existing];
-            if (oldPix != 0) {
-                NativeMemory.Free(oldPix);
+            ulong hash = ImageCacheEngine.HashKey(key);
+            ImageCacheEngine.AcquireMemLock();
+            try {
+                ImageCacheEngine.EnsureMemCacheInitialized();
+                int existing = ImageCacheEngine.memCache.FindSlot(key, hash);
+                if (existing >= 0) {
+                    nint oldPix = ImageCacheEngine.memCache.PixelPtrs[existing];
+                    if (oldPix != 0) {
+                        NativeMemory.Free(oldPix);
+                    }
+                    ImageCacheEngine.memCache.WriteBitmap(existing, copy, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
+                } else {
+                    ImageCacheEngine.PutMemCacheLocked(key, hash, copy, w, h);
+                }
+                adopted = true;
+            } finally {
+                ImageCacheEngine.ReleaseMemLock();
             }
-            ImageCacheEngine.memCache.WriteBitmap(existing, copy, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
-        } else {
-            ImageCacheEngine.PutMemCacheLocked(key, hash, copy, w, h);
+            return w;
+        } finally {
+            if (!adopted && copy != 0) { NativeMemory.Free(copy); }
         }
-        ImageCacheEngine.ReleaseMemLock();
-        return w;
     }
 
     public static int CopyArgb(string key, nint dstPtr, int maxPixels) {
@@ -916,39 +938,42 @@ public static class ImageCacheEngine {
     }
 
     private static nint RegisterAnimEntry(int w, int h, int frameCount, nint pixelsPtr, int[] delays) {
+        bool adopted = false;
         ImageCacheEngine.AcquireAnimLock();
-        ImageCacheEngine.EnsureAnimInitialized();
-        List<ImageAnimEntry> table = ImageCacheEngine.animTable;
-        int slot = -1;
-        for (int i = 0; i < table.Count; i = i + 1) {
-            if (!table[i].InUse) {
-                slot = i;
-                break;
+        try {
+            ImageCacheEngine.EnsureAnimInitialized();
+            List<ImageAnimEntry> table = ImageCacheEngine.animTable;
+            int slot = -1;
+            for (int i = 0; i < table.Count; i = i + 1) {
+                if (!table[i].InUse) {
+                    slot = i;
+                    break;
+                }
             }
-        }
-        ImageAnimEntry entry;
-        if (slot >= 0) {
-            entry = table[slot];
-        } else {
-            if (table.Count >= 65535) {
-                ImageCacheEngine.ReleaseAnimLock();
-                NativeMemory.Free(pixelsPtr);
-                return 0;
+            ImageAnimEntry entry;
+            if (slot >= 0) {
+                entry = table[slot];
+            } else {
+                if (table.Count >= 65535) {
+                    return 0;
+                }
+                entry = new ImageAnimEntry();
+                slot = table.Count;
+                table.Add(entry);
             }
-            entry = new ImageAnimEntry();
-            slot = table.Count;
-            table.Add(entry);
+            entry.Width = w;
+            entry.Height = h;
+            entry.FrameCount = frameCount;
+            entry.PixelsPtr = pixelsPtr;
+            entry.Delays = delays;
+            entry.InUse = true;
+            adopted = true;
+            uint gen = entry.Generation;
+            return (nint)(((ulong)gen << 16) | (ulong)(slot + 1));
+        } finally {
+            ImageCacheEngine.ReleaseAnimLock();
+            if (!adopted && pixelsPtr != 0) { NativeMemory.Free(pixelsPtr); }
         }
-        entry.Width = w;
-        entry.Height = h;
-        entry.FrameCount = frameCount;
-        entry.PixelsPtr = pixelsPtr;
-        entry.Delays = delays;
-        entry.InUse = true;
-        uint gen = entry.Generation;
-        nint handle = (nint)(((ulong)gen << 16) | (ulong)(slot + 1));
-        ImageCacheEngine.ReleaseAnimLock();
-        return handle;
     }
 
     private static ImageAnimEntry LookupAnimLocked(nint handle) {
@@ -986,36 +1011,42 @@ public static class ImageCacheEngine {
                 if (totalPx > 0L && totalPx <= ImageCacheEngine.MaxAnimTotalPixels) {
                     nint pixPtr = NativeMemory.Alloc((int)(totalPx * 4L));
                     if (pixPtr != 0) {
-                        int[] delays = new int[fc];
-                        Span<uint> dst = new Span<uint>(pixPtr, (int)totalPx);
-                        for (int f = 0; f < fc; f = f + 1) {
-                            GifFrame frame = anim.Frames[f];
-                            int d = frame != null ? frame.DelayMs : 100;
-                            delays[f] = d <= 0 ? 100 : d;
-                            int dstOff = f * (int)framePx;
-                            if (frame != null && frame.Image != null && frame.Image.IsValid()) {
-                                DecodedImage img = frame.Image;
-                                if (img.IsPremultiplied) {
-                                    img = img.Clone();
-                                    img.UnpremultiplyAlpha();
-                                }
-                                byte[] px = img.Pixels;
-                                int copyPx = img.Width * img.Height;
-                                if (copyPx > (int)framePx) {
-                                    copyPx = (int)framePx;
-                                }
-                                int si = 0;
-                                for (int i = 0; i < copyPx; i = i + 1) {
-                                    uint r = (uint)(px[si] & 255);
-                                    uint g = (uint)(px[si + 1] & 255);
-                                    uint b = (uint)(px[si + 2] & 255);
-                                    uint a = (uint)(px[si + 3] & 255);
-                                    dst[dstOff + i] = (a << 24) | (r << 16) | (g << 8) | b;
-                                    si = si + 4;
+                        bool adopted = false;
+                        try {
+                            int[] delays = new int[fc];
+                            Span<uint> dst = new Span<uint>(pixPtr, (int)totalPx);
+                            for (int f = 0; f < fc; f = f + 1) {
+                                GifFrame frame = anim.Frames[f];
+                                int d = frame != null ? frame.DelayMs : 100;
+                                delays[f] = d <= 0 ? 100 : d;
+                                int dstOff = f * (int)framePx;
+                                if (frame != null && frame.Image != null && frame.Image.IsValid()) {
+                                    DecodedImage img = frame.Image;
+                                    if (img.IsPremultiplied) {
+                                        img = img.Clone();
+                                        img.UnpremultiplyAlpha();
+                                    }
+                                    byte[] px = img.Pixels;
+                                    int copyPx = img.Width * img.Height;
+                                    if (copyPx > (int)framePx) {
+                                        copyPx = (int)framePx;
+                                    }
+                                    int si = 0;
+                                    for (int i = 0; i < copyPx; i = i + 1) {
+                                        uint r = (uint)(px[si] & 255);
+                                        uint g = (uint)(px[si + 1] & 255);
+                                        uint b = (uint)(px[si + 2] & 255);
+                                        uint a = (uint)(px[si + 3] & 255);
+                                        dst[dstOff + i] = (a << 24) | (r << 16) | (g << 8) | b;
+                                        si = si + 4;
+                                    }
                                 }
                             }
+                            adopted = true;
+                            return ImageCacheEngine.RegisterAnimEntry(w, h, fc, pixPtr, delays);
+                        } finally {
+                            if (!adopted) { NativeMemory.Free(pixPtr); }
                         }
-                        return ImageCacheEngine.RegisterAnimEntry(w, h, fc, pixPtr, delays);
                     }
                 }
             }
@@ -1031,9 +1062,15 @@ public static class ImageCacheEngine {
         if (spix == 0) {
             return 0;
         }
-        int[] singleDelay = new int[1];
-        singleDelay[0] = 0;
-        return ImageCacheEngine.RegisterAnimEntry(sw, sh, 1, spix, singleDelay);
+        bool staticAdopted = false;
+        try {
+            int[] singleDelay = new int[1];
+            singleDelay[0] = 0;
+            staticAdopted = true;
+            return ImageCacheEngine.RegisterAnimEntry(sw, sh, 1, spix, singleDelay);
+        } finally {
+            if (!staticAdopted) { NativeMemory.Free(spix); }
+        }
     }
 
     public static nint AnimOpenMem(byte[] data, int len) {
