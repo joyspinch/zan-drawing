@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using Zan.Diagnostics;
 using System.IO;
 
 namespace Zan.Drawing.Printing;
@@ -35,7 +34,7 @@ internal class CupsRawPrinterBackend : IRawPrinterBackend {
     public bool StartDoc(string documentName) {
         #if MACOS || (LINUX && !ANDROID && !OHOS)
         this.spoolPath = Path.Combine(Path.GetTempPath(), "zan_raw_"
-            + Convert.ToString(ProcessHost.Pid()) + "_"
+            + Convert.ToString(Environment.ProcessId) + "_"
             + Guid.New() + ".prn");
         try {
             File.WriteAllBytes(this.spoolPath, new byte[0]);
