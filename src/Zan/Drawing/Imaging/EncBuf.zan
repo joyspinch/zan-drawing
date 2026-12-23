@@ -62,12 +62,6 @@ internal class EncBuf {
         this.Put1((byte)(v & 0xFF));
     }
 
-    public void PutBe32(uint v) {
-        this.Put1((byte)((v >> 24) & 0xFFu));
-        this.Put1((byte)((v >> 16) & 0xFFu));
-        this.Put1((byte)((v >> 8) & 0xFFu));
-        this.Put1((byte)(v & 0xFFu));
-    }
 
     public byte[] ToExactBytes() {
         if (this.Oom || this.Len <= 0) return null;

@@ -68,9 +68,7 @@ public partial class ImageBuffer {
         return buf;
     }
 
-    public bool IsEmpty {
-        get { return this.Pixels == 0 || this.Width <= 0 || this.Height <= 0; }
-    }
+    public bool IsEmpty { get { return this.Pixels == 0 || this.Width <= 0 || this.Height <= 0; } }
 
     // 读取单个像素（0xAARRGGBB），越界返回 0。
     public int GetPixel(int x, int y) {

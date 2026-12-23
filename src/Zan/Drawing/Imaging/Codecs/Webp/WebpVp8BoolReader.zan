@@ -133,8 +133,4 @@ internal class WebpVp8BoolReader {
         return this.GetBit(128) != 0 ? -value : value;
     }
 
-    // Applies a 50/50 sign bit to magnitude v (VP8GetSigned).
-    public int GetSigned(int v) {
-        return this.GetBit(128) != 0 ? -v : v;
-    }
 }
