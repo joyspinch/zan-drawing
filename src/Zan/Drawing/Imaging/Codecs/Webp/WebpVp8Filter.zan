@@ -3,7 +3,9 @@
 // 4-tap with high-edge-variance fallback). Bit-exact ports of libwebp
 // libwebp (dsp/dec.c); the clip lookup tables become explicit integer clamps.
 
-namespace Zan.Drawing.Imaging.Codecs;
+using Zan.Drawing.Imaging.Codecs;
+
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal static class WebpVp8Filter {
     private static int SClip1(int v) {

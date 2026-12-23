@@ -7,6 +7,7 @@
 // Color cross-channel, Subtract Green, and Color Indexing 1/2/4/8-bit).
 
 using System;
+using Zan.Drawing.Imaging.Codecs.Webp;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

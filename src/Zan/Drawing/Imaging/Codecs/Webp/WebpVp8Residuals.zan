@@ -4,8 +4,9 @@
 // ParseResiduals / GetCoeffs / GetLargeValue exactly.
 
 using System.Numerics;
+using Zan.Drawing.Imaging.Codecs;
 
-namespace Zan.Drawing.Imaging.Codecs;
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal static class WebpVp8Residuals {
     // GetLargeValue: token magnitude >= 2 (categories 1..6 with extra bits).

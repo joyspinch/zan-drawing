@@ -9,8 +9,9 @@
 
 using System;
 using System.Threading;
+using Zan.Drawing.Imaging.Codecs;
 
-namespace Zan.Drawing.Imaging.Codecs;
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 [ThreadSafe]
 internal class WebpVp8Decoder {

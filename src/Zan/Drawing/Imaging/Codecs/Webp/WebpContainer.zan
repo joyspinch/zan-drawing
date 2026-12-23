@@ -6,8 +6,9 @@
 // detection, non-premultiplied alpha blending and dispose-to-background.
 
 using System;
+using Zan.Drawing.Imaging.Codecs;
 
-namespace Zan.Drawing.Imaging.Codecs;
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal class WebpAnmf {
     public int X;

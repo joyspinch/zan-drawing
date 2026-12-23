@@ -5,8 +5,9 @@
 // Integer-only; one row of packed U|V<<16 accumulators per call.
 
 using System.Threading;
+using Zan.Drawing.Imaging.Codecs;
 
-namespace Zan.Drawing.Imaging.Codecs;
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal static class WebpYuv {
     private static int Clip8(int v) {

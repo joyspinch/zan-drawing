@@ -3,7 +3,9 @@
 // Flattened row-major: coefficient probabilities are [type 4][band 8][ctx 3][proba 11],
 // intra 4x4 mode probabilities are [top 10][left 10][9].
 
-namespace Zan.Drawing.Imaging.Codecs;
+using Zan.Drawing.Imaging.Codecs;
+
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal static class WebpVp8Tables {
     public static readonly int[] CoeffsProba0 = new int[] {

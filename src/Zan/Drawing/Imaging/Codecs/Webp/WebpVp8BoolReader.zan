@@ -4,8 +4,9 @@
 // Range is kept as (range - 1) in 127..254 after normalization.
 
 using System.Numerics;
+using Zan.Drawing.Imaging.Codecs;
 
-namespace Zan.Drawing.Imaging.Codecs;
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal class WebpVp8BoolReader {
     public byte[] Data;

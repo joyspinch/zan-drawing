@@ -3,7 +3,9 @@
 // predictors. Bit-exact ports of libwebp (dsp/dec.c) (C reference paths).
 // All kernels address a byte[] work area with a fixed stride of Bps = 32.
 
-namespace Zan.Drawing.Imaging.Codecs;
+using Zan.Drawing.Imaging.Codecs;
+
+namespace Zan.Drawing.Imaging.Codecs.Webp;
 
 internal static class WebpVp8Dsp {
     public const int Bps = 32;
