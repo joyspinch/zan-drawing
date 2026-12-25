@@ -92,7 +92,7 @@ internal class CupsRawPrinterBackend : IRawPrinterBackend {
     // 删除 spool 临时文件。
     public bool Close() {
         if (this.spoolPath != "") {
-            try { File.Delete(this.spoolPath); } catch (Exception ex) {}
+            try { File.Delete(this.spoolPath); } catch (Exception catchEx) { Console.ErrorWriteLine("[CupsRawPrinterBackend] " + catchEx.Message); }
             this.spoolPath = "";
         }
         return true;
