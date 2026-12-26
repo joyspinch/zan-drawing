@@ -264,13 +264,13 @@ public static class GifCodec {
         int frameW,
         int frameH,
         bool interlaced,
-        byte[] palette,
+        byte[]? palette,
         int paletteOffset,
         int paletteCount,
         bool hasTransparency,
         int transparentIndex
     ) {
-        int[] rowMap = interlaced ? GifCodec.BuildInterlaceRowMap(frameH) : null;
+        int[] rowMap = interlaced ? GifCodec.BuildInterlaceRowMap(frameH) : new int[0];
         for (int srcRow = 0; srcRow < frameH; srcRow = srcRow + 1) {
             int fy = interlaced ? rowMap[srcRow] : srcRow;
             int cy = top + fy;
@@ -307,13 +307,13 @@ public static class GifCodec {
 
     private static GifAnimation DecodeInternal(byte[] data, bool firstFrameOnly) {
         if (!GifCodec.IsGif(data)) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
         int len = data.Length;
         int width = GifCodec.ReadUInt16LE(data, 6);
         int height = GifCodec.ReadUInt16LE(data, 8);
         if (!DecodedImage.CheckDimensions(width, height)) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
 
         int lsdPacked = data[10] & 255;
@@ -324,7 +324,7 @@ public static class GifCodec {
         if (hasGct) {
             int gctBytes = gctCount * 3;
             if (pos + gctBytes > len) {
-                return null;
+                return new GifAnimation(0, 0, 1);
             }
             gctOffset = pos;
             pos = pos + gctBytes;
@@ -332,7 +332,7 @@ public static class GifCodec {
 
         int canvasBytes = width * height * 4;
         byte[] canvas = new byte[canvasBytes];
-        byte[] prevCanvas = null;
+        byte[]? prevCanvas = null;
 
         int[] lzwPrefix = new int[4096];
         byte[] lzwSuffix = new byte[4096];
@@ -448,7 +448,7 @@ public static class GifCodec {
                 bool interlaced = (imgPacked & 0x40) != 0;
                 int lctCount = hasLct ? (1 << ((imgPacked & 0x07) + 1)) : 0;
 
-                byte[] palData = null;
+                byte[]? palData = null;
                 int palOffset = 0;
                 int palCount = 0;
                 if (hasLct) {
@@ -474,20 +474,24 @@ public static class GifCodec {
 
                 long framePixelsL = (long)frameW * (long)frameH;
                 if (framePixelsL < 0L || framePixelsL > DecodedImage.MaxPixelBytes || framePixelsL > 2147483647L) {
-                    return null;
+                    return new GifAnimation(0, 0, 1);
                 }
                 int framePixels = (int)framePixelsL;
                 byte[] indices = new byte[framePixels];
                 if (!GifCodec.DecompressLzw(data, ref pos, minCodeSize, indices, framePixels, lzwPrefix, lzwSuffix, lzwStack)) {
-                    return null;
+                    return new GifAnimation(0, 0, 1);
                 }
 
                 // Save canvas before drawing if disposal == 3 (Restore to Previous)
                 if (gceDisposal == 3 && !firstFrameOnly) {
-                    if (prevCanvas == null) {
-                        prevCanvas = new byte[canvasBytes];
+                    byte[] prev;
+                    if (prevCanvas != null) {
+                        prev = prevCanvas;
+                    } else {
+                        prev = new byte[canvasBytes];
+                        prevCanvas = prev;
                     }
-                    GifCodec.CopyBytes(canvas, prevCanvas, canvasBytes);
+                    GifCodec.CopyBytes(canvas, prev, canvasBytes);
                 }
 
                 if (frameW > 0 && frameH > 0) {
@@ -558,7 +562,7 @@ public static class GifCodec {
         }
 
         if (anim.Frames.Count == 0) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
         return anim;
     }
@@ -585,7 +589,7 @@ public static class GifCodec {
     public static DecodedImage Decode(byte[] data) {
         GifAnimation anim = GifCodec.DecodeInternal(data, true);
         if (anim == null || anim.Frames.Count == 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         return anim.Frames[0].Image;
     }

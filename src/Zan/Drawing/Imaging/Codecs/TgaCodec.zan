@@ -82,7 +82,7 @@ public class TgaCodec {
 
     public static DecodedImage Decode(byte[] data) {
         if (data == null || data.Length < 18) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         int idLen = data[0] & 255;
         int colorMapType = data[1] & 255;
@@ -95,23 +95,23 @@ public class TgaCodec {
         int descriptor = data[17] & 255;
 
         if (colorMapType != 0 && colorMapType != 1) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (!DecodedImage.CheckDimensions(width, height)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         bool isRle = imageType == 10 || imageType == 11;
         bool isGray = imageType == 3 || imageType == 11;
         bool isTrueColor = imageType == 2 || imageType == 10;
         if (!isGray && !isTrueColor) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (isGray && pixelDepth != 8 && pixelDepth != 16) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (isTrueColor && pixelDepth != 15 && pixelDepth != 16 && pixelDepth != 24 && pixelDepth != 32) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         int bytesPerPixel = (pixelDepth + 7) / 8;
@@ -121,7 +121,7 @@ public class TgaCodec {
             pos = pos + cmBytes;
         }
         if (pos < 18 || pos >= data.Length) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         bool topOrigin = (descriptor & 0x20) != 0;
@@ -133,7 +133,7 @@ public class TgaCodec {
         if (!isRle) {
             long needed = (long)totalPixels * (long)bytesPerPixel;
             if ((long)pos + needed > (long)data.Length) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             byte r = (byte)0;
             byte g = (byte)0;
@@ -155,17 +155,17 @@ public class TgaCodec {
         byte aa = (byte)255;
         while (pixelIdx < totalPixels) {
             if (pos >= data.Length) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             int packet = data[pos] & 255;
             pos = pos + 1;
             int count = (packet & 127) + 1;
             if (pixelIdx + count > totalPixels) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             if ((packet & 128) != 0) {
                 if (pos + bytesPerPixel > data.Length) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
                 TgaCodec.DecodePixel(data, pos, pixelDepth, isGray, out rr, out gg, out bb, out aa);
                 pos = pos + bytesPerPixel;
@@ -176,7 +176,7 @@ public class TgaCodec {
             } else {
                 long needRaw = (long)count * (long)bytesPerPixel;
                 if ((long)pos + needRaw > (long)data.Length) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
                 for (int k = 0; k < count; k = k + 1) {
                     TgaCodec.DecodePixel(data, pos, pixelDepth, isGray, out rr, out gg, out bb, out aa);
@@ -191,7 +191,7 @@ public class TgaCodec {
 
     public static byte[] Encode(DecodedImage img) {
         if (img == null || !img.IsValid()) {
-            return null;
+            return new byte[0];
         }
         DecodedImage straight = img;
         if (img.IsPremultiplied) {
@@ -201,11 +201,11 @@ public class TgaCodec {
         int w = straight.Width;
         int h = straight.Height;
         if (w > 65535 || h > 65535) {
-            return null;
+            return new byte[0];
         }
         long totalLenL = 18L + (long)w * (long)h * 4L;
         if (totalLenL > DecodedImage.MaxPixelBytes || totalLenL > 2147483647L) {
-            return null;
+            return new byte[0];
         }
         byte[] outBuf = new byte[(int)totalLenL];
         outBuf[2] = (byte)2; // Uncompressed true-color

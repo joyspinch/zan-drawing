@@ -290,11 +290,11 @@ internal static class JpegColor {
 
     public static DecodedImage Assemble(JpegDecoderState st) {
         if (!st.HasFrame || !st.DecodedAnyScan) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         DecodedImage img = new DecodedImage(st.Width, st.Height);
         if (!img.IsValid()) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         byte[] dst = img.Pixels;
         Parallel.ForRange(0, st.Height, (int y0, int y1) => {

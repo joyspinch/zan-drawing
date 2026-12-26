@@ -336,10 +336,10 @@ internal class SvgXmlToken {
         this.TagName = tagName;
         this.IsEndTag = isEndTag;
         this.IsSelfClosing = isSelfClosing;
-        this.Attrs = isEndTag ? null : new List<SvgXmlAttr>(6);
+        this.Attrs = isEndTag ? new List<SvgXmlAttr>(0) : new List<SvgXmlAttr>(6);
     }
 
-    public string GetAttr(string name) {
+    public string? GetAttr(string name) {
         if (this.Attrs == null) {
             return null;
         }
@@ -888,7 +888,7 @@ public class SvgParser {
         return true;
     }
 
-    private static double ParseLength(string raw, double defaultVal) {
+    private static double ParseLength(string? raw, double defaultVal) {
         if (raw == null || raw.Length == 0) {
             return defaultVal;
         }
@@ -1089,12 +1089,12 @@ public class SvgParser {
         if (tok.Attrs == null) {
             return;
         }
-        string tr = tok.GetAttr("transform");
+        string? tr = tok.GetAttr("transform");
         if (tr != null && tr.Length > 0) {
             st.Transform = st.Transform.Multiply(SvgParser.ParseTransform(tr));
         }
         int n = tok.Attrs.Count;
-        string styleAttr = null;
+        string? styleAttr = null;
         for (int i = 0; i < n; i = i + 1) {
             SvgXmlAttr a = tok.Attrs[i];
             if (a.Name == "style") {
@@ -1322,13 +1322,13 @@ public class SvgParser {
             || c == 90 || c == 122;// Z z
     }
 
-    private static List<SvgSubpath> ParsePathData(string d, SvgMatrix m) {
+    private static List<SvgSubpath> ParsePathData(string? d, SvgMatrix m) {
         List<SvgSubpath> paths = new List<SvgSubpath>();
         if (d == null || d.Length == 0) {
             return paths;
         }
         SvgNumberScanner sc = new SvgNumberScanner(d);
-        SvgSubpath cur = null;
+        SvgSubpath? cur = null;
         double cx = 0.0;
         double cy = 0.0;
         double sx = 0.0;
@@ -1510,8 +1510,8 @@ public class SvgParser {
         if (w <= 0.0 || h <= 0.0) {
             return list;
         }
-        string rxStr = tok.GetAttr("rx");
-        string ryStr = tok.GetAttr("ry");
+        string? rxStr = tok.GetAttr("rx");
+        string? ryStr = tok.GetAttr("ry");
         double rx = rxStr != null ? SvgParser.ParseLength(rxStr, 0.0) : -1.0;
         double ry = ryStr != null ? SvgParser.ParseLength(ryStr, 0.0) : -1.0;
         if (rx < 0.0 && ry < 0.0) { rx = 0.0; ry = 0.0; }
@@ -1577,7 +1577,7 @@ public class SvgParser {
         return list;
     }
 
-    private static List<SvgSubpath> BuildPoly(string pointsAttr, bool closed, SvgMatrix m) {
+    private static List<SvgSubpath> BuildPoly(string? pointsAttr, bool closed, SvgMatrix m) {
         List<SvgSubpath> list = new List<SvgSubpath>(1);
         if (pointsAttr == null || pointsAttr.Length == 0) {
             return list;
@@ -1855,8 +1855,8 @@ public class SvgParser {
 
         // Bucket edges by their first visible row when edgeCount >= 32 and yEnd > yStart.
         bool useBuckets = edgeCount >= 32 && yEnd > yStart;
-        int[] first = useBuckets ? scratch.First : null;
-        int[] next = useBuckets ? scratch.Next : null;
+        int[] first = scratch.First;
+        int[] next = scratch.Next;
         int active = 0;
         if (useBuckets) {
             for (int i = 0; i < edgeCount; i = i + 1) {
@@ -2072,15 +2072,15 @@ public class SvgParser {
 
     public static DecodedImage Rasterize(string svgText, int rasterWidth, int rasterHeight) {
         if (svgText == null || svgText.Length == 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         List<SvgXmlToken> tokens = SvgParser.TokenizeXml(svgText);
         if (tokens.Count == 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         // Locate root <svg> element to compute viewport & viewBox transform.
-        SvgXmlToken svgTok = null;
+        SvgXmlToken? svgTok = null;
         for (int i = 0; i < tokens.Count; i = i + 1) {
             if (!tokens[i].IsEndTag && tokens[i].TagName == "svg") {
                 svgTok = tokens[i];
@@ -2088,7 +2088,7 @@ public class SvgParser {
             }
         }
         if (svgTok == null) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         double docW = SvgParser.ParseLength(svgTok.GetAttr("width"), 0.0);
@@ -2098,7 +2098,7 @@ public class SvgParser {
         double vbW = 0.0;
         double vbH = 0.0;
         bool hasViewBox = false;
-        string vbAttr = svgTok.GetAttr("viewbox");
+        string? vbAttr = svgTok.GetAttr("viewbox");
         if (vbAttr != null && vbAttr.Length > 0) {
             SvgNumberScanner sc = new SvgNumberScanner(vbAttr);
             if (sc.ReadDouble(out vbX) && sc.ReadDouble(out vbY)
@@ -2118,7 +2118,7 @@ public class SvgParser {
         int boxW = rasterWidth > 0 ? rasterWidth : (int)(docW + 0.5);
         int boxH = rasterHeight > 0 ? rasterHeight : (int)(docH + 0.5);
         if (boxW <= 0 || boxH <= 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         double bx = (double)boxW / docW;
         double by = (double)boxH / docH;
@@ -2131,7 +2131,7 @@ public class SvgParser {
         if (outW < 1) { outW = 1; }
         if (outH < 1) { outH = 1; }
         if (!DecodedImage.CheckDimensions(outW, outH)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         double sx = (double)outW / vbW;
@@ -2194,7 +2194,7 @@ public class SvgParser {
                 continue;
             }
 
-            List<SvgSubpath> shapes = null;
+            List<SvgSubpath>? shapes = null;
             if (tag == "path") {
                 shapes = SvgParser.ParsePathData(tok.GetAttr("d"), cur.Transform);
             } else if (tag == "rect") {

@@ -18,7 +18,7 @@ internal class ImageCachePool {
     public string[] Keys;
     public nint[] PixelPtrs;
     // 只有不可变文件图像共享 ARC 数组。mem: 注册图仍拥有可替换的原生缓冲。
-    public Dictionary<int, uint[]> FilePixels;
+    public Dictionary<int, uint[]>? FilePixels;
     public int[] Widths;
     public int[] Heights;
     public ulong[] Hashes;
@@ -46,6 +46,7 @@ internal class ImageCachePool {
 
         this.Keys = new string[capacity];
         this.PixelPtrs = new nint[capacity];
+        this.FilePixels = null;
         this.Widths = new int[capacity];
         this.Heights = new int[capacity];
         this.Hashes = new ulong[capacity];
@@ -164,8 +165,9 @@ internal class ImageCachePool {
             }
         }
         nint oldPix = this.PixelPtrs[slot];
-        if (this.FilePixels != null) {
-            this.FilePixels.Remove(slot);
+        Dictionary<int, uint[]>? fp = this.FilePixels;
+        if (fp != null) {
+            fp.Remove(slot);
         } else if (oldPix != 0) {
             NativeMemory.Free(oldPix);
         }
@@ -178,7 +180,7 @@ internal class ImageCachePool {
         this.Heights[slot] = 0;
         this.Hashes[slot] = 0UL;
         this.Ticks[slot] = 0UL;
-        this.Keys[slot] = null;
+        this.Keys[slot] = "";
         this.InUse[slot] = false;
         this.Count = this.Count - 1;
     }

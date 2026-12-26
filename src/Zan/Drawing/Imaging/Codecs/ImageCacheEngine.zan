@@ -22,22 +22,22 @@ public static class ImageCacheEngine {
 
     private static int stateLock = 0;
     private static int memLock = 0;
-    private static ImageCachePool fileCache = null;
-    private static ImageCachePool memCache = null;
-    private static string[] badPaths = null;
-    private static ulong[] badHashes = null;
+    private static ImageCachePool? fileCache = null;
+    private static ImageCachePool? memCache = null;
+    private static string[] badPaths = new string[0];
+    private static ulong[] badHashes = new ulong[0];
     private static int badCount = 0;
     private static int badNext = 0;
     private static long tickCounter = 0L;
     private static long serialCounter = 0L;
 
     private static int animLock = 0;
-    private static List<ImageAnimEntry> animTable = null;
+    private static List<ImageAnimEntry> animTable = new List<ImageAnimEntry>();
 
     private static int asyncLock = 0;
-    private static Queue<string> asyncKeys = null;
-    private static Queue<int> asyncMaxDims = null;
-    private static HashSet<string> asyncInFlight = null;
+    private static Queue<string> asyncKeys = new Queue<string>();
+    private static Queue<int> asyncMaxDims = new Queue<int>();
+    private static HashSet<string> asyncInFlight = new HashSet<string>();
 #if !WASM32
     private static bool asyncWorkerStarted = false;
 #endif
@@ -65,27 +65,30 @@ public static class ImageCacheEngine {
     private static void AcquireAnimLock() { ImageCacheEngine.AcquireSpin(ref ImageCacheEngine.animLock); }
     private static void ReleaseAnimLock() { ImageCacheEngine.ReleaseSpin(ref ImageCacheEngine.animLock); }
 
-    private static void EnsureCacheInitialized() {
-        if (ImageCacheEngine.fileCache == null) {
-            ImageCacheEngine.fileCache = new ImageCachePool(ImageCacheEngine.FileCacheCap, ImageCacheEngine.FileHashCap);
-            ImageCacheEngine.fileCache.FilePixels = new Dictionary<int, uint[]>();
+    private static ImageCachePool EnsureCacheInitialized() {
+        ImageCachePool? pool = ImageCacheEngine.fileCache;
+        if (pool == null) {
+            pool = new ImageCachePool(ImageCacheEngine.FileCacheCap, ImageCacheEngine.FileHashCap);
+            pool.FilePixels = new Dictionary<int, uint[]>();
+            ImageCacheEngine.fileCache = pool;
             ImageCacheEngine.badPaths = new string[ImageCacheEngine.BadPathCap];
             ImageCacheEngine.badHashes = new ulong[ImageCacheEngine.BadPathCap];
             ImageCacheEngine.badCount = 0;
             ImageCacheEngine.badNext = 0;
         }
+        return pool;
     }
 
-    private static void EnsureMemCacheInitialized() {
-        if (ImageCacheEngine.memCache == null) {
-            ImageCacheEngine.memCache = new ImageCachePool(ImageCacheEngine.MemCacheCap, ImageCacheEngine.MemHashCap);
+    private static ImageCachePool EnsureMemCacheInitialized() {
+        ImageCachePool? pool = ImageCacheEngine.memCache;
+        if (pool == null) {
+            pool = new ImageCachePool(ImageCacheEngine.MemCacheCap, ImageCacheEngine.MemHashCap);
+            ImageCacheEngine.memCache = pool;
         }
+        return pool;
     }
 
     private static void EnsureAnimInitialized() {
-        if (ImageCacheEngine.animTable == null) {
-            ImageCacheEngine.animTable = new List<ImageAnimEntry>();
-        }
     }
 
     private static ulong NextTick() {
@@ -203,7 +206,7 @@ public static class ImageCacheEngine {
                     ImageCacheEngine.badPaths[i] = ImageCacheEngine.badPaths[last];
                     ImageCacheEngine.badHashes[i] = ImageCacheEngine.badHashes[last];
                 }
-                ImageCacheEngine.badPaths[last] = null;
+                ImageCacheEngine.badPaths[last] = "";
                 ImageCacheEngine.badHashes[last] = 0UL;
                 ImageCacheEngine.badCount = last;
                 if (ImageCacheEngine.badNext >= ImageCacheEngine.badCount && ImageCacheEngine.badCount > 0) {
@@ -300,7 +303,7 @@ public static class ImageCacheEngine {
     }
 
     private static int PutMemCacheLocked(string key, ulong hash, nint pix, int w, int h) {
-        ImageCachePool pool = ImageCacheEngine.memCache;
+        ImageCachePool pool = ImageCacheEngine.EnsureMemCacheInitialized();
         int existing = pool.FindSlot(key, hash);
         if (existing >= 0) {
             NativeMemory.Free(pix);
@@ -321,7 +324,7 @@ public static class ImageCacheEngine {
         return slot;
     }
 
-    private static byte[] ReadFileBounded(string path, int maxBytes) {
+    private static byte[]? ReadFileBounded(string path, int maxBytes) {
         if (path == null || path.Length == 0 || maxBytes <= 0) {
             return null;
         }
@@ -353,12 +356,12 @@ public static class ImageCacheEngine {
         }
         ulong hash = ImageCacheEngine.HashKey(key);
         ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int memSlot = ImageCacheEngine.memCache.FindSlot(key, hash);
+        ImageCachePool pool = ImageCacheEngine.EnsureMemCacheInitialized();
+        int memSlot = pool.FindSlot(key, hash);
         nint memBmp = 0;
         if (memSlot >= 0) {
-            ImageCacheEngine.memCache.Ticks[memSlot] = ImageCacheEngine.NextTick();
-            memBmp = ImageCacheEngine.memCache.BitmapPtr(memSlot);
+            pool.Ticks[memSlot] = ImageCacheEngine.NextTick();
+            memBmp = pool.BitmapPtr(memSlot);
         }
         ImageCacheEngine.ReleaseMemLock();
         return memBmp;
@@ -377,11 +380,11 @@ public static class ImageCacheEngine {
             return ImageCacheEngine.GetMem(key);
         }
         ImageCacheEngine.AcquireStateLock();
-        ImageCacheEngine.EnsureCacheInitialized();
-        int hitSlot = ImageCacheEngine.fileCache.FindSlot(key, hash);
+        ImageCachePool pool = ImageCacheEngine.EnsureCacheInitialized();
+        int hitSlot = pool.FindSlot(key, hash);
         if (hitSlot >= 0) {
-            ImageCacheEngine.fileCache.Ticks[hitSlot] = ImageCacheEngine.NextTick();
-            nint hitBmp = ImageCacheEngine.fileCache.BitmapPtr(hitSlot);
+            pool.Ticks[hitSlot] = ImageCacheEngine.NextTick();
+            nint hitBmp = pool.BitmapPtr(hitSlot);
             ImageCacheEngine.ReleaseStateLock();
             hitOrBad = true;
             return hitBmp;
@@ -417,34 +420,35 @@ public static class ImageCacheEngine {
         }
 
         ImageCacheEngine.AcquireStateLock();
-        ImageCacheEngine.EnsureCacheInitialized();
-        int raceSlot = ImageCacheEngine.fileCache.FindSlot(key, hash);
+        ImageCachePool pool = ImageCacheEngine.EnsureCacheInitialized();
+        int raceSlot = pool.FindSlot(key, hash);
         if (raceSlot >= 0) {
-            ImageCacheEngine.fileCache.Ticks[raceSlot] = ImageCacheEngine.NextTick();
-            nint raceBmp = ImageCacheEngine.fileCache.BitmapPtr(raceSlot);
+            pool.Ticks[raceSlot] = ImageCacheEngine.NextTick();
+            nint raceBmp = pool.BitmapPtr(raceSlot);
             ImageCacheEngine.ReleaseStateLock();
             return raceBmp;
         }
-        if (ImageCacheEngine.fileCache.Count >= ImageCacheEngine.FileCacheCap) {
-            int victim = ImageCacheEngine.fileCache.FindOldestSlot();
+        if (pool.Count >= ImageCacheEngine.FileCacheCap) {
+            int victim = pool.FindOldestSlot();
             if (victim >= 0) {
-                ImageCacheEngine.fileCache.DropSlot(victim, true);
+                pool.DropSlot(victim, true);
             }
         }
-        int slot = ImageCacheEngine.fileCache.FindFreeSlot();
+        int slot = pool.FindFreeSlot();
         if (slot < 0) {
             ImageCacheEngine.ReleaseStateLock();
             return 0;
         }
-        ImageCacheEngine.fileCache.Keys[slot] = key;
-        ImageCacheEngine.fileCache.Hashes[slot] = hash;
-        ImageCacheEngine.fileCache.InUse[slot] = true;
-        ImageCacheEngine.fileCache.FilePixels[slot] = pixels;
-        ImageCacheEngine.fileCache.WriteBitmap(slot, (nint)pixels, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
-        ImageCacheEngine.fileCache.InsertHash(hash, slot);
-        ImageCacheEngine.fileCache.Count = ImageCacheEngine.fileCache.Count + 1;
-        ImageCacheEngine.fileCache.TrackedBytes = ImageCacheEngine.fileCache.TrackedBytes + (long)w * (long)h * 4L;
-        nint resultBmp = ImageCacheEngine.fileCache.BitmapPtr(slot);
+        pool.Keys[slot] = key;
+        pool.Hashes[slot] = hash;
+        pool.InUse[slot] = true;
+        Dictionary<int, uint[]>? fp = pool.FilePixels;
+        if (fp != null) { fp[slot] = pixels; }
+        pool.WriteBitmap(slot, (nint)pixels, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
+        pool.InsertHash(hash, slot);
+        pool.Count = pool.Count + 1;
+        pool.TrackedBytes = pool.TrackedBytes + (long)w * (long)h * 4L;
+        nint resultBmp = pool.BitmapPtr(slot);
         ImageCacheEngine.ReleaseStateLock();
         return resultBmp;
     }
@@ -452,17 +456,18 @@ public static class ImageCacheEngine {
     // 绘制桥在位图头仍有效时取得只读像素的强引用。槽位已被驱逐或复用时
     // 识别为文件视图但不交出新版本，也不能回退去读旧地址。
     public static bool TryRetainFilePixels(nint view, ulong serial, out uint[] pixels) {
-        pixels = null;
+        pixels = new uint[0];
         ImageCacheEngine.AcquireStateLock();
         try {
-            ImageCachePool pool = ImageCacheEngine.fileCache;
+            ImageCachePool? pool = ImageCacheEngine.fileCache;
             if (pool == null || pool.BitmapPool == 0) { return false; }
             long offset = (long)view - (long)pool.BitmapPool;
             if (offset < 0L || offset >= (long)(pool.Capacity * pool.BitmapStrideBytes)
                 || offset % pool.BitmapStrideBytes != 0L) { return false; }
             int slot = (int)(offset / pool.BitmapStrideBytes);
-            if (pool.InUse[slot] && unchecked((ulong)Marshal.ReadInt64(view, pool.OffSerial)) == serial) {
-                pixels = pool.FilePixels[slot];
+            Dictionary<int, uint[]>? fp = pool.FilePixels;
+            if (fp != null && pool.InUse[slot] && unchecked((ulong)Marshal.ReadInt64(view, pool.OffSerial)) == serial) {
+                pixels = fp[slot];
             }
             return true;
         } finally {
@@ -477,7 +482,7 @@ public static class ImageCacheEngine {
         bool done = false;
         nint cached = ImageCacheEngine.TryLookupCachedOrMiss(key, hash, out done);
         if (done) { return cached; }
-        byte[] fileBytes = ImageCacheEngine.ReadFileBounded(key, ImageCacheEngine.MaxFileBytes);
+        byte[]? fileBytes = ImageCacheEngine.ReadFileBounded(key, ImageCacheEngine.MaxFileBytes);
         if (fileBytes == null) {
             ImageCacheEngine.AcquireStateLock();
             ImageCacheEngine.MarkBadPathLocked(key, hash);
@@ -508,7 +513,7 @@ public static class ImageCacheEngine {
         nint cached = ImageCacheEngine.TryLookupCachedOrMiss(key, hash, out done);
         if (done) { return cached; }
 
-        byte[] fileBytes = ImageCacheEngine.ReadFileBounded(key, ImageCacheEngine.MaxFileBytes);
+        byte[]? fileBytes = ImageCacheEngine.ReadFileBounded(key, ImageCacheEngine.MaxFileBytes);
         if (fileBytes == null) {
             ImageCacheEngine.AcquireStateLock();
             ImageCacheEngine.MarkBadPathLocked(key, hash);
@@ -603,9 +608,9 @@ public static class ImageCacheEngine {
 
 #if !WASM32
     private static void AsyncDecodeWorker() {
-        string finishedKey = null;
+        string? finishedKey = null;
         while (true) {
-            string nextKey = null;
+            string? nextKey = null;
             int nextMax = 0;
             ImageCacheEngine.AcquireAsyncLock();
             try {
@@ -623,7 +628,9 @@ public static class ImageCacheEngine {
             } finally {
                 ImageCacheEngine.ReleaseAsyncLock();
             }
-            try { ImageCacheEngine.GetMax(nextKey, nextMax); } catch (Exception) { /* best-effort: ignore non-fatal fallback/cleanup failure */ }
+            if (nextKey != null) {
+                try { ImageCacheEngine.GetMax(nextKey, nextMax); } catch (Exception) { /* best-effort: ignore non-fatal fallback/cleanup failure */ }
+            }
             finishedKey = nextKey;
         }
     }
@@ -636,20 +643,20 @@ public static class ImageCacheEngine {
         ulong hash = ImageCacheEngine.HashKey(key);
         if (ImageCacheEngine.IsMemKey(key)) {
             ImageCacheEngine.AcquireMemLock();
-            ImageCacheEngine.EnsureMemCacheInitialized();
-            int memSlot = ImageCacheEngine.memCache.FindSlot(key, hash);
+            ImageCachePool mpool = ImageCacheEngine.EnsureMemCacheInitialized();
+            int memSlot = mpool.FindSlot(key, hash);
             if (memSlot >= 0) {
-                ImageCacheEngine.memCache.DropSlot(memSlot, false);
+                mpool.DropSlot(memSlot, false);
             }
             ImageCacheEngine.ReleaseMemLock();
             return;
         }
         ImageCacheEngine.AcquireStateLock();
-        ImageCacheEngine.EnsureCacheInitialized();
+        ImageCachePool fpool = ImageCacheEngine.EnsureCacheInitialized();
         ImageCacheEngine.ClearBadPathLocked(key, hash);
-        int fileSlot = ImageCacheEngine.fileCache.FindSlot(key, hash);
+        int fileSlot = fpool.FindSlot(key, hash);
         if (fileSlot >= 0) {
-            ImageCacheEngine.fileCache.DropSlot(fileSlot, true);
+            fpool.DropSlot(fileSlot, true);
         }
         ImageCacheEngine.ReleaseStateLock();
     }
@@ -663,15 +670,15 @@ public static class ImageCacheEngine {
 
     public static string MemReport() {
         ImageCacheEngine.AcquireStateLock();
-        ImageCacheEngine.EnsureCacheInitialized();
-        int imgCount = ImageCacheEngine.fileCache.Count;
-        long imgBytes = ImageCacheEngine.fileCache.TrackedBytes;
+        ImageCachePool fpool = ImageCacheEngine.EnsureCacheInitialized();
+        int imgCount = fpool.Count;
+        long imgBytes = fpool.TrackedBytes;
         ImageCacheEngine.ReleaseStateLock();
 
         ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int memCount = ImageCacheEngine.memCache.Count;
-        long memBytes = ImageCacheEngine.memCache.ComputeCurrentBytes();
+        ImageCachePool mpool = ImageCacheEngine.EnsureMemCacheInitialized();
+        int memCount = mpool.Count;
+        long memBytes = mpool.ComputeCurrentBytes();
         ImageCacheEngine.ReleaseMemLock();
 
         return "img " + imgCount.ToString() + "/" + ImageCacheEngine.FormatTenthsMb(imgBytes)
@@ -685,11 +692,11 @@ public static class ImageCacheEngine {
         ulong hash = ImageCacheEngine.HashKey(key);
 
         ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int existing = ImageCacheEngine.memCache.FindSlot(key, hash);
+        ImageCachePool mpool0 = ImageCacheEngine.EnsureMemCacheInitialized();
+        int existing = mpool0.FindSlot(key, hash);
         if (existing >= 0) {
-            int ew = ImageCacheEngine.memCache.Widths[existing];
-            ImageCacheEngine.memCache.Ticks[existing] = ImageCacheEngine.NextTick();
+            int ew = mpool0.Widths[existing];
+            mpool0.Ticks[existing] = ImageCacheEngine.NextTick();
             ImageCacheEngine.ReleaseMemLock();
             return ew;
         }
@@ -717,10 +724,10 @@ public static class ImageCacheEngine {
 
             ImageCacheEngine.AcquireMemLock();
             try {
-                ImageCacheEngine.EnsureMemCacheInitialized();
+                ImageCachePool mpool1 = ImageCacheEngine.EnsureMemCacheInitialized();
                 int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
                 adopted = true;
-                return ImageCacheEngine.memCache.Widths[slot];
+                return mpool1.Widths[slot];
             } finally {
                 ImageCacheEngine.ReleaseMemLock();
             }
@@ -747,11 +754,11 @@ public static class ImageCacheEngine {
         ulong hash = ImageCacheEngine.HashKey(key);
 
         ImageCacheEngine.AcquireMemLock();
-        ImageCacheEngine.EnsureMemCacheInitialized();
-        int existing = ImageCacheEngine.memCache.FindSlot(key, hash);
+        ImageCachePool mpool0 = ImageCacheEngine.EnsureMemCacheInitialized();
+        int existing = mpool0.FindSlot(key, hash);
         if (existing >= 0) {
-            int ew = ImageCacheEngine.memCache.Widths[existing];
-            ImageCacheEngine.memCache.Ticks[existing] = ImageCacheEngine.NextTick();
+            int ew = mpool0.Widths[existing];
+            mpool0.Ticks[existing] = ImageCacheEngine.NextTick();
             ImageCacheEngine.ReleaseMemLock();
             return ew;
         }
@@ -771,10 +778,10 @@ public static class ImageCacheEngine {
         bool adopted = false;
         ImageCacheEngine.AcquireMemLock();
         try {
-            ImageCacheEngine.EnsureMemCacheInitialized();
+            ImageCachePool mpool1 = ImageCacheEngine.EnsureMemCacheInitialized();
             int slot = ImageCacheEngine.PutMemCacheLocked(key, hash, pix, w, h);
             adopted = true;
-            return ImageCacheEngine.memCache.Widths[slot];
+            return mpool1.Widths[slot];
         } finally {
             ImageCacheEngine.ReleaseMemLock();
             if (!adopted && pix != 0) { NativeMemory.Free(pix); }
@@ -794,8 +801,7 @@ public static class ImageCacheEngine {
         ulong hash = ImageCacheEngine.HashKey(key);
         ImageCacheEngine.AcquireMemLock();
         try {
-            ImageCacheEngine.EnsureMemCacheInitialized();
-            ImageCachePool pool = ImageCacheEngine.memCache;
+            ImageCachePool pool = ImageCacheEngine.EnsureMemCacheInitialized();
             int slot = pool.FindSlot(key, hash);
             nint old = slot < 0 ? (nint)0 : pool.PixelPtrs[slot];
             nint buffer = old;
@@ -844,14 +850,14 @@ public static class ImageCacheEngine {
             ulong hash = ImageCacheEngine.HashKey(key);
             ImageCacheEngine.AcquireMemLock();
             try {
-                ImageCacheEngine.EnsureMemCacheInitialized();
-                int existing = ImageCacheEngine.memCache.FindSlot(key, hash);
+                ImageCachePool pool = ImageCacheEngine.EnsureMemCacheInitialized();
+                int existing = pool.FindSlot(key, hash);
                 if (existing >= 0) {
-                    nint oldPix = ImageCacheEngine.memCache.PixelPtrs[existing];
+                    nint oldPix = pool.PixelPtrs[existing];
                     if (oldPix != 0) {
                         NativeMemory.Free(oldPix);
                     }
-                    ImageCacheEngine.memCache.WriteBitmap(existing, copy, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
+                    pool.WriteBitmap(existing, copy, w, h, ImageCacheEngine.NextSerial(), ImageCacheEngine.NextTick());
                 } else {
                     ImageCacheEngine.PutMemCacheLocked(key, hash, copy, w, h);
                 }
@@ -875,14 +881,14 @@ public static class ImageCacheEngine {
         }
         ulong hash = ImageCacheEngine.HashKey(key);
         bool isMem = ImageCacheEngine.IsMemKey(key);
+        ImageCachePool pool;
         if (isMem) {
             ImageCacheEngine.AcquireMemLock();
-            ImageCacheEngine.EnsureMemCacheInitialized();
+            pool = ImageCacheEngine.EnsureMemCacheInitialized();
         } else {
             ImageCacheEngine.AcquireStateLock();
-            ImageCacheEngine.EnsureCacheInitialized();
+            pool = ImageCacheEngine.EnsureCacheInitialized();
         }
-        ImageCachePool pool = isMem ? ImageCacheEngine.memCache : ImageCacheEngine.fileCache;
         int slot = pool.FindSlot(key, hash);
         if (slot < 0) {
             if (isMem) { ImageCacheEngine.ReleaseMemLock(); } else { ImageCacheEngine.ReleaseStateLock(); }
@@ -943,7 +949,7 @@ public static class ImageCacheEngine {
         }
     }
 
-    private static ImageAnimEntry LookupAnimLocked(nint handle) {
+    private static ImageAnimEntry? LookupAnimLocked(nint handle) {
         if (handle == 0 || ImageCacheEngine.animTable == null) {
             return null;
         }
@@ -1056,7 +1062,7 @@ public static class ImageCacheEngine {
         if (path == null || path.Length == 0) {
             return 0;
         }
-        byte[] bytes = ImageCacheEngine.ReadFileBounded(path, ImageCacheEngine.MaxAnimFileBytes);
+        byte[]? bytes = ImageCacheEngine.ReadFileBounded(path, ImageCacheEngine.MaxAnimFileBytes);
         if (bytes == null) {
             return 0;
         }
@@ -1065,7 +1071,7 @@ public static class ImageCacheEngine {
 
     public static int AnimWidth(nint handle) {
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         int res = entry != null ? entry.Width : 0;
         ImageCacheEngine.ReleaseAnimLock();
         return res;
@@ -1073,7 +1079,7 @@ public static class ImageCacheEngine {
 
     public static int AnimHeight(nint handle) {
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         int res = entry != null ? entry.Height : 0;
         ImageCacheEngine.ReleaseAnimLock();
         return res;
@@ -1081,7 +1087,7 @@ public static class ImageCacheEngine {
 
     public static int AnimFrameCount(nint handle) {
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         int res = entry != null ? entry.FrameCount : 0;
         ImageCacheEngine.ReleaseAnimLock();
         return res;
@@ -1089,7 +1095,7 @@ public static class ImageCacheEngine {
 
     public static int AnimFrameDelayMs(nint handle, int index) {
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         int res = 0;
         if (entry != null && index >= 0 && index < entry.FrameCount && entry.Delays != null) {
             res = entry.Delays[index];
@@ -1103,7 +1109,7 @@ public static class ImageCacheEngine {
             return 0;
         }
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         if (entry == null || index < 0 || index >= entry.FrameCount || entry.PixelsPtr == 0) {
             ImageCacheEngine.ReleaseAnimLock();
             return 0;
@@ -1121,13 +1127,13 @@ public static class ImageCacheEngine {
 
     public static void AnimClose(nint handle) {
         ImageCacheEngine.AcquireAnimLock();
-        ImageAnimEntry entry = ImageCacheEngine.LookupAnimLocked(handle);
+        ImageAnimEntry? entry = ImageCacheEngine.LookupAnimLocked(handle);
         if (entry != null) {
             if (entry.PixelsPtr != 0) {
                 NativeMemory.Free(entry.PixelsPtr);
                 entry.PixelsPtr = 0;
             }
-            entry.Delays = null;
+            entry.Delays = new int[0];
             entry.Width = 0;
             entry.Height = 0;
             entry.FrameCount = 0;
@@ -1155,7 +1161,7 @@ internal class ImageAnimEntry {
         this.Height = 0;
         this.FrameCount = 0;
         this.PixelsPtr = 0;
-        this.Delays = null;
+        this.Delays = new int[0];
         this.Generation = 1U;
         this.InUse = false;
     }

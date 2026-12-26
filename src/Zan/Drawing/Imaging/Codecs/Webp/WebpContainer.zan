@@ -68,7 +68,7 @@ internal static class WebpContainer {
         while (pos + 8 <= limit) {
             int size = WebpContainer.ChunkSize(data, pos, limit);
             if (size < 0) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             int ds = pos + 8;
             int de = ds + size;
@@ -80,9 +80,9 @@ internal static class WebpContainer {
             } else if (WebpContainer.Is(data, pos, 86, 80, 56, 76)) {   // "VP8L"
                 int w = 0;
                 int h = 0;
-                uint[] argb = WebpCodec.DecodeVp8lArgb(data, ds, de, false, ref w, ref h);
+                uint[]? argb = WebpCodec.DecodeVp8lArgb(data, ds, de, false, ref w, ref h);
                 if (argb == null) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
                 hasAlpha = size >= 5 && ((data[ds + 4] >> 4) & 1) != 0;
                 return DecodedImage.FromArgb32(w, h, argb, w);
@@ -92,23 +92,23 @@ internal static class WebpContainer {
             }
             pos = WebpContainer.NextChunk(pos, size);
         }
-        return null;
+        return new DecodedImage(0, 0);
     }
 
     private static DecodedImage DecodeLossy(byte[] data, int start, int end, int alphStart, int alphEnd) {
         WebpVp8Decoder dec = new WebpVp8Decoder();
         if (!dec.Decode(data, start, end)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         DecodedImage img = new DecodedImage(dec.Width, dec.Height);
         if (!img.IsValid()) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         WebpYuv.ToRgba(dec, img.Pixels);
         if (alphStart >= 0) {
-            byte[] alpha = WebpContainer.DecodeAlpha(data, alphStart, alphEnd, dec.Width, dec.Height);
+            byte[]? alpha = WebpContainer.DecodeAlpha(data, alphStart, alphEnd, dec.Width, dec.Height);
             if (alpha == null) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             byte[] px = img.Pixels;
             int n = dec.Width * dec.Height;
@@ -121,7 +121,7 @@ internal static class WebpContainer {
 
     // ALPH payload: 1 header byte (method / filter / pre-processing), then raw
     // or VP8L-compressed (green channel) samples, then spatial unfiltering.
-    private static byte[] DecodeAlpha(byte[] data, int start, int end, int width, int height) {
+    private static byte[]? DecodeAlpha(byte[] data, int start, int end, int width, int height) {
         if (end - start <= 1) {
             return null;
         }
@@ -143,7 +143,7 @@ internal static class WebpContainer {
         } else {
             int w = width;
             int h = height;
-            uint[] argb = WebpCodec.DecodeVp8lArgb(data, start + 1, end, true, ref w, ref h);
+            uint[]? argb = WebpCodec.DecodeVp8lArgb(data, start + 1, end, true, ref w, ref h);
             if (argb == null) {
                 return null;
             }
@@ -158,20 +158,20 @@ internal static class WebpContainer {
     public static DecodedImage DecodeStill(byte[] data) {
         int limit = WebpContainer.RiffLimit(data);
         if (limit < 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         int size = WebpContainer.ChunkSize(data, 12, limit);
         if (size < 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (WebpContainer.Is(data, 12, 86, 80, 56, 88)) {               // "VP8X"
             if (size < 10) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             if (((data[20] & 255) & WebpContainer.FlagAnimation) != 0) {
                 GifAnimation anim = WebpContainer.DecodeAnimation(data);
                 if (anim == null || anim.Frames.Count == 0) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
                 return anim.Frames[0].Image;
             }
@@ -219,17 +219,17 @@ internal static class WebpContainer {
     public static GifAnimation DecodeAnimation(byte[] data) {
         int limit = WebpContainer.RiffLimit(data);
         if (limit < 0) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
         int first = WebpContainer.ChunkSize(data, 12, limit);
         if (first < 0) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
         if (!WebpContainer.Is(data, 12, 86, 80, 56, 88) || first < 10
             || ((data[20] & 255) & WebpContainer.FlagAnimation) == 0) {
             DecodedImage still = WebpContainer.DecodeStill(data);
-            if (still == null) {
-                return null;
+            if (still == null || !still.IsValid()) {
+                return new GifAnimation(0, 0, 1);
             }
             GifAnimation one = new GifAnimation(still.Width, still.Height, 1);
             one.Frames.Add(new GifFrame(still, 0, 0, 0, 0));
@@ -238,13 +238,13 @@ internal static class WebpContainer {
         int canvasW = WebpContainer.ReadU24(data, 24) + 1;
         int canvasH = WebpContainer.ReadU24(data, 27) + 1;
         if (!DecodedImage.CheckDimensions(canvasW, canvasH)) {
-            return null;
+            return new GifAnimation(0, 0, 1);
         }
         int loopCount = 0;
         int n = canvasW * canvasH;
         uint[] curr = new uint[n];
         uint[] prevDisposed = new uint[n];
-        GifAnimation anim = null;
+        GifAnimation? anim = null;
         WebpAnmf prev = new WebpAnmf();
         WebpAnmf cur = new WebpAnmf();
         bool prevWasKey = false;
@@ -265,7 +265,7 @@ internal static class WebpContainer {
                 }
                 bool frameAlpha = false;
                 DecodedImage fimg = WebpContainer.DecodeImageChunks(data, cur.DataStart, cur.DataEnd, out frameAlpha);
-                if (fimg == null || fimg.Width != cur.Width || fimg.Height != cur.Height) {
+                if (fimg == null || !fimg.IsValid() || fimg.Width != cur.Width || fimg.Height != cur.Height) {
                     break;
                 }
                 cur.HasAlpha = frameAlpha;
@@ -294,7 +294,7 @@ internal static class WebpContainer {
             }
             pos = WebpContainer.NextChunk(pos, size);
         }
-        return anim;
+        return anim != null ? anim : new GifAnimation(0, 0, 1);
     }
 
     private static void ComposeFrame(uint[] curr, uint[] prevDisposed, int canvasW, int canvasH,

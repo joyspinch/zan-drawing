@@ -117,7 +117,7 @@ public static class ImageDecoder {
         return true;
     }
 
-    private static byte[] ExtractIcoPng(byte[] data) {
+    private static byte[]? ExtractIcoPng(byte[] data) {
         if (data == null || data.Length < 6) {
             return null;
         }
@@ -175,13 +175,13 @@ public static class ImageDecoder {
     // 避免未引用 Image 控件的应用拉入 WebP / GIF / BMP / PNM / TGA 解码器。
     public static DecodedImage DecodeBasic(byte[] data) {
         if (data == null || data.Length == 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (data.Length >= 6
             && (data[0] & 255) == 0 && (data[1] & 255) == 0
             && (data[2] & 255) == 1 && (data[3] & 255) == 0) {
-            byte[] icoPng = ImageDecoder.ExtractIcoPng(data);
-            return icoPng != null ? PngCodec.Decode(icoPng) : null;
+            byte[]? icoPng = ImageDecoder.ExtractIcoPng(data);
+            return icoPng != null ? PngCodec.Decode(icoPng) : new DecodedImage(0, 0);
         }
         if (PngCodec.IsPng(data)) {
             return PngCodec.Decode(data);
@@ -189,18 +189,18 @@ public static class ImageDecoder {
         if (JpegCodec.IsJpeg(data)) {
             return JpegCodec.Decode(data);
         }
-        return null;
+        return new DecodedImage(0, 0);
     }
 
     public static DecodedImage Decode(byte[] data) {
         if (data == null || data.Length == 0) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (data.Length >= 6
             && (data[0] & 255) == 0 && (data[1] & 255) == 0
             && (data[2] & 255) == 1 && (data[3] & 255) == 0) {
-            byte[] icoPng = ImageDecoder.ExtractIcoPng(data);
-            return icoPng != null ? PngCodec.Decode(icoPng) : null;
+            byte[]? icoPng = ImageDecoder.ExtractIcoPng(data);
+            return icoPng != null ? PngCodec.Decode(icoPng) : new DecodedImage(0, 0);
         }
         if (PngCodec.IsPng(data)) {
             return PngCodec.Decode(data);
@@ -234,6 +234,6 @@ public static class ImageDecoder {
         if (ImageDecoder.IsTga(data)) {
             return TgaCodec.Decode(data);
         }
-        return null;
+        return new DecodedImage(0, 0);
     }
 }

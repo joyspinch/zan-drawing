@@ -79,15 +79,15 @@ public class BmpCodec {
 
     public static DecodedImage Decode(byte[] data) {
         if (!BmpCodec.IsBmp(data)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         uint pixelOffsetU = BmpCodec.ReadUInt32LE(data, 10);
         uint dibSizeU = BmpCodec.ReadUInt32LE(data, 14);
         if (dibSizeU < 40U || (long)dibSizeU + 14L > (long)data.Length) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (pixelOffsetU > 0x7FFFFFFFU || (int)pixelOffsetU >= data.Length) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         int pixelOffset = (int)pixelOffsetU;
         int dibSize = (int)dibSizeU;
@@ -95,39 +95,39 @@ public class BmpCodec {
         int width = BmpCodec.ReadInt32LE(data, 18);
         int rawHeight = BmpCodec.ReadInt32LE(data, 22);
         if (rawHeight == 0 || rawHeight < -DecodedImage.MaxDimension || rawHeight > DecodedImage.MaxDimension) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         bool topDown = rawHeight < 0;
         int height = topDown ? -rawHeight : rawHeight;
         if (!DecodedImage.CheckDimensions(width, height)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         int planes = BmpCodec.ReadUInt16LE(data, 26);
         int bpp = BmpCodec.ReadUInt16LE(data, 28);
         uint comp = BmpCodec.ReadUInt32LE(data, 30);
         if (planes != 1) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (bpp != 16 && bpp != 24 && bpp != 32) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if (comp != 0U && comp != 3U && comp != 6U) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         if ((comp == 3U || comp == 6U) && bpp != 16 && bpp != 32) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         int bytesPerPixel = bpp / 8;
         long rowBytesL = (long)width * (long)bytesPerPixel;
         long rowStrideL = ((rowBytesL + 3L) / 4L) * 4L;
         if (rowStrideL <= 0L || rowStrideL > 2147483647L) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         int rowStride = (int)rowStrideL;
         if ((long)pixelOffset + rowStrideL * (long)height > (long)data.Length) {
-            return null;
+            return new DecodedImage(0, 0);
         }
 
         uint maskR = 0U;
@@ -141,7 +141,7 @@ public class BmpCodec {
                 needMasks = 4;
             }
             if (maskOff + needMasks * 4 > data.Length) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             maskR = BmpCodec.ReadUInt32LE(data, maskOff);
             maskG = BmpCodec.ReadUInt32LE(data, maskOff + 4);
@@ -242,7 +242,7 @@ public class BmpCodec {
 
     public static byte[] Encode24(DecodedImage img) {
         if (img == null || !img.IsValid()) {
-            return null;
+            return new byte[0];
         }
         DecodedImage straight = img;
         if (img.IsPremultiplied) {
@@ -255,7 +255,7 @@ public class BmpCodec {
         long imageSizeL = (long)rowStride * (long)h;
         long fileSizeL = 54L + imageSizeL;
         if (fileSizeL > DecodedImage.MaxPixelBytes || fileSizeL > 2147483647L) {
-            return null;
+            return new byte[0];
         }
         byte[] outBuf = new byte[(int)fileSizeL];
 
@@ -293,7 +293,7 @@ public class BmpCodec {
 
     public static byte[] Encode32(DecodedImage img) {
         if (img == null || !img.IsValid()) {
-            return null;
+            return new byte[0];
         }
         DecodedImage straight = img;
         if (img.IsPremultiplied) {
@@ -306,7 +306,7 @@ public class BmpCodec {
         long imageSizeL = (long)rowStride * (long)h;
         long fileSizeL = 54L + imageSizeL;
         if (fileSizeL > DecodedImage.MaxPixelBytes || fileSizeL > 2147483647L) {
-            return null;
+            return new byte[0];
         }
         byte[] outBuf = new byte[(int)fileSizeL];
 
@@ -345,7 +345,7 @@ public class BmpCodec {
 
     public static byte[] Encode32Bitfields(DecodedImage img) {
         if (img == null || !img.IsValid()) {
-            return null;
+            return new byte[0];
         }
         DecodedImage straight = img;
         if (img.IsPremultiplied) {
@@ -359,7 +359,7 @@ public class BmpCodec {
         long imageSizeL = (long)rowStride * (long)h;
         long fileSizeL = (long)headerSize + imageSizeL;
         if (fileSizeL > DecodedImage.MaxPixelBytes || fileSizeL > 2147483647L) {
-            return null;
+            return new byte[0];
         }
         byte[] outBuf = new byte[(int)fileSizeL];
 

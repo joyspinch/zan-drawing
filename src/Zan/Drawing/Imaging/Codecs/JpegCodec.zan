@@ -768,7 +768,7 @@ public static class JpegCodec {
 
     public static DecodedImage Decode(byte[] data) {
         if (!JpegCodec.IsJpeg(data)) {
-            return null;
+            return new DecodedImage(0, 0);
         }
         JpegDecoderState st = new JpegDecoderState(data);
         int len = data.Length;
@@ -787,11 +787,11 @@ public static class JpegCodec {
                 continue;
             }
             if (st.Pos + 2 > len) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             int segLen = JpegDecoderState.ReadUInt16BE(data, st.Pos);
             if (segLen < 2 || st.Pos + segLen > len) {
-                return null;
+                return new DecodedImage(0, 0);
             }
             int segStart = st.Pos + 2;
             int segEnd = st.Pos + segLen;
@@ -800,31 +800,31 @@ public static class JpegCodec {
             if (marker == 0xDB) {
                 // DQT
                 if (!st.ParseDqt(segStart, segEnd)) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
             } else if (marker == 0xC4) {
                 // DHT
                 if (!st.ParseDht(segStart, segEnd)) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
             } else if (marker == 0xDD) {
                 // DRI
                 if (!st.ParseDri(segStart, segEnd)) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
             } else if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
                 // SOF0 (Baseline DCT) / SOF1 (Extended Sequential DCT) / SOF2 (Progressive DCT), 8-bit Huffman
                 if (!st.ParseSof(segStart, segEnd, marker == 0xC2)) {
-                    return null;
+                    return new DecodedImage(0, 0);
                 }
             } else if ((marker >= 0xC3 && marker <= 0xCF) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
                 // Lossless / hierarchical / arithmetic-coded SOF markers are unsupported
-                return null;
+                return new DecodedImage(0, 0);
             } else if (marker == 0xDA) {
                 // SOS
                 if (!st.ParseAndDecodeSos(segStart, segEnd)) {
                     if (!st.IsProgressive || !st.DecodedAnyScan) {
-                        return null;
+                        return new DecodedImage(0, 0);
                     }
                     // Truncated/corrupt later progressive scan: keep the refinement reached so far.
                     break;

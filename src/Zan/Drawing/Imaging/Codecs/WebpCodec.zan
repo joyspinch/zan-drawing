@@ -374,7 +374,7 @@ public static class WebpCodec {
         return true;
     }
 
-    private static WebpPrefixCode ReadPrefixCode(WebpBitReader br, int alphabetSize) {
+    private static WebpPrefixCode? ReadPrefixCode(WebpBitReader br, int alphabetSize) {
         if (alphabetSize <= 0 || br.Error) {
             return null;
         }
@@ -507,7 +507,7 @@ public static class WebpCodec {
         return dist >= 1 ? dist : 1;
     }
 
-    private static uint[] DecodeImageStream(WebpBitReader br, int width, int height, bool isMainImage) {
+    private static uint[]? DecodeImageStream(WebpBitReader br, int width, int height, bool isMainImage) {
         if (width <= 0 || height <= 0 || br.Error) {
             return null;
         }
@@ -554,10 +554,11 @@ public static class WebpCodec {
                 }
                 huffmanW = WebpCodec.DivRoundUp(width, huffmanBits);
                 int huffmanH = WebpCodec.DivRoundUp(height, huffmanBits);
-                entropyImg = WebpCodec.DecodeImageStream(br, huffmanW, huffmanH, false);
-                if (entropyImg == null) {
+                uint[]? decodedEntropy = WebpCodec.DecodeImageStream(br, huffmanW, huffmanH, false);
+                if (decodedEntropy == null) {
                     return null;
                 }
+                entropyImg = decodedEntropy;
                 int maxGroup = 0;
                 for (int i = 0; i < entropyImg.Length; i = i + 1) {
                     int gIdx = (int)((entropyImg[i] >> 8) & 65535U);
@@ -577,16 +578,21 @@ public static class WebpCodec {
         WebpHuffmanGroup[] groups = new WebpHuffmanGroup[numGroups];
         for (int g = 0; g < numGroups; g = g + 1) {
             WebpHuffmanGroup grp = new WebpHuffmanGroup();
-            grp.Green = WebpCodec.ReadPrefixCode(br, greenAlphabet);
-            if (grp.Green == null) { return null; }
-            grp.Red = WebpCodec.ReadPrefixCode(br, 256);
-            if (grp.Red == null) { return null; }
-            grp.Blue = WebpCodec.ReadPrefixCode(br, 256);
-            if (grp.Blue == null) { return null; }
-            grp.Alpha = WebpCodec.ReadPrefixCode(br, 256);
-            if (grp.Alpha == null) { return null; }
-            grp.Dist = WebpCodec.ReadPrefixCode(br, 40);
-            if (grp.Dist == null) { return null; }
+            WebpPrefixCode? pc = WebpCodec.ReadPrefixCode(br, greenAlphabet);
+            if (pc == null) { return null; }
+            grp.Green = pc;
+            pc = WebpCodec.ReadPrefixCode(br, 256);
+            if (pc == null) { return null; }
+            grp.Red = pc;
+            pc = WebpCodec.ReadPrefixCode(br, 256);
+            if (pc == null) { return null; }
+            grp.Blue = pc;
+            pc = WebpCodec.ReadPrefixCode(br, 256);
+            if (pc == null) { return null; }
+            grp.Alpha = pc;
+            pc = WebpCodec.ReadPrefixCode(br, 40);
+            if (pc == null) { return null; }
+            grp.Dist = pc;
             groups[g] = grp;
         }
 
@@ -897,11 +903,11 @@ public static class WebpCodec {
     // VP8L chunk carries the 0x2F signature and a 14+14+1+3-bit header; the
     // ALPH chunk's lossless payload is header-less (dimensions come from the
     // enclosing frame and are passed in).
-    internal static uint[] DecodeVp8lArgb(byte[] data, int start, int end, bool headerless, ref int width, ref int height) {
+    internal static uint[]? DecodeVp8lArgb(byte[] data, int start, int end, bool headerless, ref int width, ref int height) {
         if (data == null || start < 0 || end > data.Length || end - start < 1) {
             return null;
         }
-        WebpBitReader br = null;
+        WebpBitReader br;
         if (headerless) {
             br = new WebpBitReader(data, start, end);
         } else {
@@ -949,16 +955,17 @@ public static class WebpCodec {
                 tf.SizeBits = sizeBits;
                 int bw = WebpCodec.DivRoundUp(curWidth, sizeBits);
                 int bh = WebpCodec.DivRoundUp(height, sizeBits);
-                tf.Data = WebpCodec.DecodeImageStream(br, bw, bh, false);
-                if (tf.Data == null) {
+                uint[]? tfData = WebpCodec.DecodeImageStream(br, bw, bh, false);
+                if (tfData == null) {
                     return null;
                 }
+                tf.Data = tfData;
             } else if (tfType == WebpTransform.ColorIndexing) {
                 int palSize = br.ReadBits(8) + 1;
                 if (br.Error || palSize <= 0 || palSize > 256) {
                     return null;
                 }
-                uint[] pal = WebpCodec.DecodeImageStream(br, palSize, 1, false);
+                uint[]? pal = WebpCodec.DecodeImageStream(br, palSize, 1, false);
                 if (pal == null) {
                     return null;
                 }
@@ -989,10 +996,11 @@ public static class WebpCodec {
             return null;
         }
 
-        uint[] pixels = WebpCodec.DecodeImageStream(br, curWidth, height, true);
-        if (pixels == null) {
+        uint[]? decodedPixels = WebpCodec.DecodeImageStream(br, curWidth, height, true);
+        if (decodedPixels == null) {
             return null;
         }
+        uint[] pixels = decodedPixels;
 
         // Apply inverse transforms in reverse order.
         for (int i = transformCount - 1; i >= 0; i = i - 1) {

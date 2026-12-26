@@ -113,7 +113,12 @@ internal class WebpVp8Decoder {
     private byte[] topV;
 
     public WebpVp8Decoder() {
+        this.YPlane = new byte[0];
+        this.UPlane = new byte[0];
+        this.VPlane = new byte[0];
+        this.data = new byte[0];
         this.normShift = WebpVp8BoolReader.BuildNormShift();
+        this.br = new WebpVp8BoolReader(this.data, 0, 0, this.normShift);
         this.quantizer = new int[4];
         this.filterStrength = new int[4];
         this.segProba = new int[3];
@@ -127,13 +132,27 @@ internal class WebpVp8Decoder {
         this.uvAc = new int[4];
         this.proba = new int[1056];
         this.bandOff = new int[4 * 17];
+        this.intraT = new int[0];
         this.intraL = new int[4];
+        this.mbSegment = new int[0];
+        this.mbSkip = new int[0];
+        this.mbIsI4x4 = new bool[0];
+        this.mbImodes = new int[0];
+        this.mbUvMode = new int[0];
+        this.nzTop = new int[0];
+        this.nzDcTop = new int[0];
         this.fsLimit = new int[8];
         this.fsILevel = new int[8];
         this.fsHev = new int[8];
+        this.ringInfo = new int[0];
+        this.reconTmp = new int[0];
+        this.coeffs = new int[0];
         this.dcTmp = new int[16];
         this.tmp16 = new int[16];
         this.yuvB = new byte[WebpVp8Decoder.YuvSize];
+        this.topY = new byte[0];
+        this.topU = new byte[0];
+        this.topV = new byte[0];
         this.parts = new WebpVp8BoolReader[8];
     }
 
