@@ -155,7 +155,7 @@ internal class ImageEncoder {
         long rowBytesL = ((long)w * (long)bpp + 3L) & ~3L;
         long imgBytesL = rowBytesL * (long)h;
         long totalL = 54L + imgBytesL;
-        if (totalL <= 54L || totalL > 2147483591L) return null;
+        if (totalL <= 54L || totalL > 2147483591L) return new byte[0];
 
         int rowBytes = (int)rowBytesL;
         byte[] outBytes = new byte[(int)totalL];
@@ -207,9 +207,9 @@ internal class ImageEncoder {
 
     // ---- TGA (32-bit uncompressed BGRA, top-left origin) ----
     private static byte[] EncodeTga(nint pixels, int w, int h, int stride) {
-        if (w > 65535 || h > 65535) return null;
+        if (w > 65535 || h > 65535) return new byte[0];
         long totalL = 18L + (long)w * (long)h * 4L;
-        if (totalL <= 18L || totalL > 2147483591L) return null;
+        if (totalL <= 18L || totalL > 2147483591L) return new byte[0];
 
         byte[] outBytes = new byte[(int)totalL];
         outBytes[2] = 2; // uncompressed true-color
@@ -515,7 +515,7 @@ internal class ImageEncoder {
     }
 
     private static byte[] EncodeJpeg(nint pixels, int w, int h, int stride, int quality) {
-        if (w <= 0 || h <= 0 || w > 65535 || h > 65535) return null;
+        if (w <= 0 || h <= 0 || w > 65535 || h > 65535) return new byte[0];
         if (quality < 1) quality = 1;
         if (quality > 100) quality = 100;
 
@@ -648,7 +648,7 @@ internal class ImageEncoder {
                 ImageEncoder.JpgEncodeBlock(bw, yb, tmp, dct, qcoef, invQLum, prevDc, 0, dcLum, acLum);
                 ImageEncoder.JpgEncodeBlock(bw, cbb, tmp, dct, qcoef, invQChr, prevDc, 1, dcChr, acChr);
                 ImageEncoder.JpgEncodeBlock(bw, crb, tmp, dct, qcoef, invQChr, prevDc, 2, dcChr, acChr);
-                if (b.Oom) return null;
+                if (b.Oom) return new byte[0];
             }
         }
 
@@ -662,7 +662,7 @@ internal class ImageEncoder {
     private static byte[] EncodePng(nint pixels, int w, int h, int stride) {
         long rowRawL = 1L + (long)w * 4L;
         long rawSizeL = rowRawL * (long)h;
-        if (rawSizeL <= 0L || rawSizeL > 0x3FFFFFFFL) return null;
+        if (rawSizeL <= 0L || rawSizeL > 0x3FFFFFFFL) return new byte[0];
 
         int rowRaw = (int)rowRawL;
         byte[] raw = new byte[(int)rawSizeL];
@@ -696,14 +696,14 @@ internal class ImageEncoder {
     }
 
     public static byte[] EncodeArgb(nint pixels, int w, int h, int stride, int format, int quality) {
-        if (pixels == 0 || !ImageEncoder.DimensionsOk(w, h) || stride < w) return null;
-        if ((long)stride * (long)h * 4L > 2147483591L) return null;
+        if (pixels == 0 || !ImageEncoder.DimensionsOk(w, h) || stride < w) return new byte[0];
+        if ((long)stride * (long)h * 4L > 2147483591L) return new byte[0];
         if (format == 1) return ImageEncoder.EncodePng(pixels, w, h, stride);
         if (format == 2) return ImageEncoder.EncodeJpeg(pixels, w, h, stride, quality);
         if (format == 3) return ImageEncoder.EncodeBmp(pixels, w, h, stride, true);
         if (format == 4) return ImageEncoder.EncodeTga(pixels, w, h, stride);
         if (format == 5) return ImageEncoder.EncodeBmp(pixels, w, h, stride, false);
-        return null;
+        return new byte[0];
     }
 }
 
@@ -720,6 +720,6 @@ internal class BitWriter {
 }
 
 internal class JpgHuffTable {
-    public int[] Code;
-    public int[] Size;
+    public int[] Code = new int[0];
+    public int[] Size = new int[0];
 }

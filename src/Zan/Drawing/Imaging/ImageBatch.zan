@@ -38,9 +38,10 @@ internal class ImageBatchWorker {
                 ImageBatchItemResult item = ImageBatch.ProcessOne(this.files[idx], this.outPaths[idx], this.options);
                 this.slots[idx] = item;
                 int done = (int)AtomicInt.NativeAdd(this.doneCount, 1);
-                if (this.options.OnProgress != null) {
+                ImageBatchProgressCallback? onProg = this.options.OnProgress;
+                if (onProg != null) {
                     try {
-                        this.options.OnProgress(done, this.total, item.InputPath, item.Succeeded);
+                        onProg(done, this.total, item.InputPath, item.Succeeded);
                     } catch (Exception) {
                         // 进度回调异常不终止当前工作线程
                     }
@@ -79,9 +80,10 @@ public class ImageBatch {
         Directory.CreateDirectoryRecursive(options.OutputDirectory);
 
         List<string> files = new List<string>();
-        if (options.InputFiles != null && options.InputFiles.Count > 0) {
-            for (int i = 0; i < options.InputFiles.Count; i = i + 1) {
-                files.Add(options.InputFiles[i]);
+        List<string>? inputFiles = options.InputFiles;
+        if (inputFiles != null && inputFiles.Count > 0) {
+            for (int i = 0; i < inputFiles.Count; i = i + 1) {
+                files.Add(inputFiles[i]);
             }
         } else if (options.InputDirectory != null && options.InputDirectory != ""
                    && Directory.Exists(options.InputDirectory)) {
@@ -108,9 +110,10 @@ public class ImageBatch {
             for (int i = 0; i < total; i = i + 1) {
                 ImageBatchItemResult item = ImageBatch.ProcessOne(files[i], outPaths[i], options);
                 slots[i] = item;
-                if (options.OnProgress != null) {
+                ImageBatchProgressCallback? onProg = options.OnProgress;
+                if (onProg != null) {
                     try {
-                        options.OnProgress(i + 1, total, item.InputPath, item.Succeeded);
+                        onProg(i + 1, total, item.InputPath, item.Succeeded);
                     } catch (Exception) {
                         // 进度回调异常不影响批处理继续执行
                     }
@@ -211,10 +214,10 @@ public class ImageBatch {
         res.InputPath = inputPath;
         res.OutputPath = outputPath;
 
-        ImageBuffer cur = null;
+        ImageBuffer cur = new ImageBuffer(0, 0);
         try {
             cur = ImageBuffer.FromFile(inputPath);
-            if (cur == null || cur.IsEmpty) {
+            if (cur.IsEmpty) {
                 res.Error = "decode failed";
                 return res;
             }
@@ -228,7 +231,7 @@ public class ImageBatch {
             if (opt.FlipVertical) { cur.FlipVertical(); }
 
             if (opt.ResizeMode != ImageResizeMode.None && opt.TargetWidth > 0 && opt.TargetHeight > 0) {
-                ImageBuffer resized = null;
+                ImageBuffer? resized = null;
                 if (opt.ResizeMode == ImageResizeMode.Fit) {
                     resized = cur.ResizeFit(opt.TargetWidth, opt.TargetHeight);
                 } else if (opt.ResizeMode == ImageResizeMode.Cover) {
@@ -249,24 +252,25 @@ public class ImageBatch {
             if (opt.SaturationPercent != 0) { cur.AdjustSaturation(opt.SaturationPercent); }
             if (opt.Grayscale) { cur.Grayscale(); }
 
-            if (opt.Watermark != null && !opt.Watermark.IsEmpty) {
+            ImageBuffer? wm = opt.Watermark;
+            if (wm != null && !wm.IsEmpty) {
                 int wx = opt.WatermarkMargin;
                 int wy = opt.WatermarkMargin;
                 if (opt.WatermarkAnchor == WatermarkAnchor.TopRight) {
-                    wx = cur.Width - opt.Watermark.Width - opt.WatermarkMargin;
+                    wx = cur.Width - wm.Width - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.BottomLeft) {
-                    wy = cur.Height - opt.Watermark.Height - opt.WatermarkMargin;
+                    wy = cur.Height - wm.Height - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.BottomRight) {
-                    wx = cur.Width - opt.Watermark.Width - opt.WatermarkMargin;
-                    wy = cur.Height - opt.Watermark.Height - opt.WatermarkMargin;
+                    wx = cur.Width - wm.Width - opt.WatermarkMargin;
+                    wy = cur.Height - wm.Height - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.Center) {
-                    wx = (cur.Width - opt.Watermark.Width) / 2;
-                    wy = (cur.Height - opt.Watermark.Height) / 2;
+                    wx = (cur.Width - wm.Width) / 2;
+                    wy = (cur.Height - wm.Height) / 2;
                 }
                 if (opt.WatermarkOpacity >= 100) {
-                    cur.Blit(opt.Watermark, wx, wy, true);
+                    cur.Blit(wm, wx, wy, true);
                 } else if (opt.WatermarkOpacity > 0) {
-                    cur.Blit(opt.Watermark, wx, wy, opt.WatermarkOpacity);
+                    cur.Blit(wm, wx, wy, opt.WatermarkOpacity);
                 }
             }
 

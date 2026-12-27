@@ -9,9 +9,9 @@ namespace Zan.Drawing.Printing;
 // EndDoc 时用 `lp -o raw` 整份提交（-o raw 让 CUPS 跳过过滤链，
 // 字节原样送给打印机，与 Windows 的 RAW 数据类型一致）。
 internal class CupsRawPrinterBackend : IRawPrinterBackend {
-    public string printer;
-    public string document;
-    public string spoolPath;
+    public string printer = "";
+    public string document = "";
+    public string spoolPath = "";
     public bool failed;
 
     // 记住打印机名；仅桌面 POSIX 且系统里有 lp 命令才算打开成功。

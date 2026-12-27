@@ -64,7 +64,7 @@ internal class EncBuf {
 
 
     public byte[] ToExactBytes() {
-        if (this.Oom || this.Len <= 0) return null;
+        if (this.Oom || this.Len <= 0) return new byte[0];
         if (this.Len == this.Cap) return this.Data;
         byte[] result = new byte[this.Len];
         NativeMemory.Copy((nint)result, (nint)this.Data, this.Len);

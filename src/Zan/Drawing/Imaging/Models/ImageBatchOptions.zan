@@ -10,7 +10,7 @@ namespace Zan.Drawing.Imaging;
 public class ImageBatchOptions {
     public string InputDirectory = "";
     public bool Recursive = false;
-    public List<string> InputFiles = null;
+    public List<string>? InputFiles = null;
     public string OutputDirectory = "";
     public ImageFormat OutputFormat = ImageFormat.Jpeg;
     public int Quality = 88;
@@ -24,12 +24,12 @@ public class ImageBatchOptions {
     public int BrightnessDelta = 0;
     public int ContrastPercent = 0;
     public int SaturationPercent = 0;
-    public ImageBuffer Watermark = null;
+    public ImageBuffer? Watermark = null;
     public WatermarkAnchor WatermarkAnchor = WatermarkAnchor.BottomRight;
     public int WatermarkMargin = 16;
     public int WatermarkOpacity = 100; // 1..100 透明度百分比
     public int Concurrency = 1;
-    public ImageBatchProgressCallback OnProgress = null;
+    public ImageBatchProgressCallback? OnProgress = null;
 }
 
 public delegate void ImageBatchProgressCallback(int completed, int total, string inputPath, bool succeeded);

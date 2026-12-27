@@ -44,7 +44,7 @@ internal class ImagePixelOps {
         return x < 0.5 ? 1.0 : 0.0;
     }
 
-    private static ResampleTable BuildResampleTable(int srcLen, int dstLen, double radius, bool useLanczos) {
+    private static ResampleTable? BuildResampleTable(int srcLen, int dstLen, double radius, bool useLanczos) {
         double ratio = (double)srcLen / (double)dstLen;
         double scale = ratio > 1.0 ? ratio : 1.0;
         double support = radius * scale;
@@ -173,9 +173,9 @@ internal class ImagePixelOps {
             return false;
         }
 
-        ResampleTable hx = ImagePixelOps.BuildResampleTable(sw, dw, radius, useLanczos);
+        ResampleTable? hx = ImagePixelOps.BuildResampleTable(sw, dw, radius, useLanczos);
         if (hx == null) return false;
-        ResampleTable vy = ImagePixelOps.BuildResampleTable(sh, dh, radius, useLanczos);
+        ResampleTable? vy = ImagePixelOps.BuildResampleTable(sh, dh, radius, useLanczos);
         if (vy == null) return false;
 
         nint midPtr = NativeMemory.Alloc((int)midBytesL);
@@ -867,8 +867,8 @@ internal class ImagePixelOps {
 }
 
 internal class ResampleTable {
-    public int[] Starts;
-    public int[] Counts;
-    public int[] Offsets;
-    public short[] Weights;
+    public int[] Starts = new int[0];
+    public int[] Counts = new int[0];
+    public int[] Offsets = new int[0];
+    public short[] Weights = new short[0];
 }

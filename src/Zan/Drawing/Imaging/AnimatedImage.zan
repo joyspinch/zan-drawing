@@ -26,12 +26,12 @@ public class AnimatedImage : IDisposable {
         }
     }
 
-    public static AnimatedImage FromFile(string path) {
+    public static AnimatedImage? FromFile(string path) {
         nint h = ImageCacheEngine.AnimOpenFile(path);
         return h == 0 ? null : new AnimatedImage(h);
     }
 
-    public static AnimatedImage FromBytes(byte[] data) {
+    public static AnimatedImage? FromBytes(byte[] data) {
         if (data == null || data.Length <= 0) return null;
         nint h = ImageCacheEngine.AnimOpenMem(data, data.Length);
         return h == 0 ? null : new AnimatedImage(h);

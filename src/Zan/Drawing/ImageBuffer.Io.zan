@@ -105,7 +105,7 @@ public partial class ImageBuffer {
 
     // 编码为 PNG 字节数组（8-bit RGBA，原生 C11 Sub 滤波 + 快速 LZ77 Deflate 加速）。
     public byte[] ToPngBytes() {
-        if (this.IsEmpty) return null;
+        if (this.IsEmpty) return new byte[0];
         return ImageEncoder.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)ImageFormat.Png, 100);
     }
 
@@ -116,7 +116,7 @@ public partial class ImageBuffer {
 
     // 按指定格式编码为字节数组（全部直通原生 C 编码器）。
     public byte[] ToBytes(ImageFormat format, int quality) {
-        if (this.IsEmpty) return null;
+        if (this.IsEmpty) return new byte[0];
         return ImageEncoder.EncodeArgb(this.Pixels, this.Width, this.Height, this.Width, (int)format, quality);
     }
 
