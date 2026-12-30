@@ -227,56 +227,56 @@ public class ImageBatch {
                 cur.Dispose();
                 cur = rot;
             }
-            if (opt.FlipHorizontal) { cur.FlipHorizontal(); }
-            if (opt.FlipVertical) { cur.FlipVertical(); }
+            if (opt.FlipHorizontal) { cur!.FlipHorizontal(); }
+            if (opt.FlipVertical) { cur!.FlipVertical(); }
 
             if (opt.ResizeMode != ImageResizeMode.None && opt.TargetWidth > 0 && opt.TargetHeight > 0) {
                 ImageBuffer? resized = null;
                 if (opt.ResizeMode == ImageResizeMode.Fit) {
-                    resized = cur.ResizeFit(opt.TargetWidth, opt.TargetHeight);
+                    resized = cur!.ResizeFit(opt.TargetWidth, opt.TargetHeight);
                 } else if (opt.ResizeMode == ImageResizeMode.Cover) {
-                    resized = cur.ResizeCover(opt.TargetWidth, opt.TargetHeight);
+                    resized = cur!.ResizeCover(opt.TargetWidth, opt.TargetHeight);
                 } else if (opt.ResizeMode == ImageResizeMode.Exact) {
-                    resized = cur.ResizeLanczos(opt.TargetWidth, opt.TargetHeight);
+                    resized = cur!.ResizeLanczos(opt.TargetWidth, opt.TargetHeight);
                 }
                 if (resized != null && !resized.IsEmpty) {
-                    cur.Dispose();
+                    cur!.Dispose();
                     cur = resized;
                 } else if (resized != null) {
                     resized.Dispose();
                 }
             }
 
-            if (opt.BrightnessDelta != 0) { cur.AdjustBrightness(opt.BrightnessDelta); }
-            if (opt.ContrastPercent != 0) { cur.AdjustContrast(opt.ContrastPercent); }
-            if (opt.SaturationPercent != 0) { cur.AdjustSaturation(opt.SaturationPercent); }
-            if (opt.Grayscale) { cur.Grayscale(); }
+            if (opt.BrightnessDelta != 0) { cur!.AdjustBrightness(opt.BrightnessDelta); }
+            if (opt.ContrastPercent != 0) { cur!.AdjustContrast(opt.ContrastPercent); }
+            if (opt.SaturationPercent != 0) { cur!.AdjustSaturation(opt.SaturationPercent); }
+            if (opt.Grayscale) { cur!.Grayscale(); }
 
             ImageBuffer? wm = opt.Watermark;
             if (wm != null && !wm.IsEmpty) {
                 int wx = opt.WatermarkMargin;
                 int wy = opt.WatermarkMargin;
                 if (opt.WatermarkAnchor == WatermarkAnchor.TopRight) {
-                    wx = cur.Width - wm.Width - opt.WatermarkMargin;
+                    wx = cur!.Width - wm.Width - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.BottomLeft) {
-                    wy = cur.Height - wm.Height - opt.WatermarkMargin;
+                    wy = cur!.Height - wm.Height - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.BottomRight) {
-                    wx = cur.Width - wm.Width - opt.WatermarkMargin;
-                    wy = cur.Height - wm.Height - opt.WatermarkMargin;
+                    wx = cur!.Width - wm.Width - opt.WatermarkMargin;
+                    wy = cur!.Height - wm.Height - opt.WatermarkMargin;
                 } else if (opt.WatermarkAnchor == WatermarkAnchor.Center) {
-                    wx = (cur.Width - wm.Width) / 2;
-                    wy = (cur.Height - wm.Height) / 2;
+                    wx = (cur!.Width - wm.Width) / 2;
+                    wy = (cur!.Height - wm.Height) / 2;
                 }
                 if (opt.WatermarkOpacity >= 100) {
-                    cur.Blit(wm, wx, wy, true);
+                    cur!.Blit(wm, wx, wy, true);
                 } else if (opt.WatermarkOpacity > 0) {
-                    cur.Blit(wm, wx, wy, opt.WatermarkOpacity);
+                    cur!.Blit(wm, wx, wy, opt.WatermarkOpacity);
                 }
             }
 
-            res.Width = cur.Width;
-            res.Height = cur.Height;
-            bool saved = cur.Save(res.OutputPath, opt.OutputFormat, opt.Quality);
+            res.Width = cur!.Width;
+            res.Height = cur!.Height;
+            bool saved = cur!.Save(res.OutputPath, opt.OutputFormat, opt.Quality);
             if (!saved) {
                 res.Error = "encode/save failed";
                 return res;
