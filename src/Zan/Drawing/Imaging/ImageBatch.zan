@@ -214,10 +214,10 @@ public class ImageBatch {
         res.InputPath = inputPath;
         res.OutputPath = outputPath;
 
-        ImageBuffer cur = new ImageBuffer(0, 0);
+        ImageBuffer? cur = null;
         try {
             cur = ImageBuffer.FromFile(inputPath);
-            if (cur.IsEmpty) {
+            if (cur == null || cur.IsEmpty) {
                 res.Error = "decode failed";
                 return res;
             }
