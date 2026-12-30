@@ -8,11 +8,48 @@
 // component's own ceil(SampleWidth/8) x ceil(SampleHeight/8) block grid.
 
 using System;
-using System.Threading;
 
 namespace Zan.Drawing.Imaging.Codecs;
 
 internal static class JpegProgressive {
+    private static void RefillBits(JpegBitReader rd, byte[] data, ref int pos, ref int lim, ref ulong buf, ref int cnt, ref int zpb) {
+        while (cnt <= 56 && pos < lim) {
+            int b = data[pos] & 255;
+            if (b == 255) {
+                break;
+            }
+            buf = (buf << 8) | (ulong)b;
+            cnt = cnt + 8;
+            pos = pos + 1;
+        }
+        if (cnt < 32) {
+            rd.Pos = pos;
+            rd.BitBuf = buf;
+            rd.BitCount = cnt;
+            rd.FillBits(57);
+            pos = rd.Pos;
+            buf = rd.BitBuf;
+            cnt = rd.BitCount;
+            zpb = rd.ZeroPadBits;
+            lim = rd.HitMarker ? 0 : rd.End;
+        }
+    }
+
+    private static bool RefineNonZeroCoef(JpegBitReader rd, byte[] data, ref int pos, ref int lim, ref ulong buf, ref int cnt, ref int zpb, short[] cf, int idx, int coef, int p1, int m1) {
+        if (cnt < 32) {
+            JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
+        }
+        cnt = cnt - 1;
+        if (cnt < zpb) {
+            return false;
+        }
+        int bit = (int)(buf >> cnt) & 1;
+        if (bit != 0 && (coef & p1) == 0) {
+            cf[idx] = (short)(coef >= 0 ? coef + p1 : coef + m1);
+        }
+        return true;
+    }
+
     // DC first pass: Huffman-coded difference, scaled by 2^Al.
     private static bool DcFirst(JpegBitReader rd, int[] tab, int[] preds, int predIdx, short[] cf, int cfOff, int al) {
         byte[] data = rd.Data;
@@ -22,26 +59,7 @@ internal static class JpegProgressive {
         int cnt = rd.BitCount;
         int zpb = rd.ZeroPadBits;
         if (cnt < 32) {
-            while (cnt <= 56 && pos < lim) {
-                int b = data[pos] & 255;
-                if (b == 255) {
-                    break;
-                }
-                buf = (buf << 8) | (ulong)b;
-                cnt = cnt + 8;
-                pos = pos + 1;
-            }
-            if (cnt < 32) {
-                rd.Pos = pos;
-                rd.BitBuf = buf;
-                rd.BitCount = cnt;
-                rd.FillBits(57);
-                pos = rd.Pos;
-                buf = rd.BitBuf;
-                cnt = rd.BitCount;
-                zpb = rd.ZeroPadBits;
-                lim = rd.HitMarker ? 0 : rd.End;
-            }
+            JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
         }
         int t = tab[(int)(buf >> (cnt - 9)) & 511];
         if (t == 0) {
@@ -85,26 +103,7 @@ internal static class JpegProgressive {
         int cnt = rd.BitCount;
         int zpb = rd.ZeroPadBits;
         if (cnt < 32) {
-            while (cnt <= 56 && pos < lim) {
-                int b = data[pos] & 255;
-                if (b == 255) {
-                    break;
-                }
-                buf = (buf << 8) | (ulong)b;
-                cnt = cnt + 8;
-                pos = pos + 1;
-            }
-            if (cnt < 32) {
-                rd.Pos = pos;
-                rd.BitBuf = buf;
-                rd.BitCount = cnt;
-                rd.FillBits(57);
-                pos = rd.Pos;
-                buf = rd.BitBuf;
-                cnt = rd.BitCount;
-                zpb = rd.ZeroPadBits;
-                lim = rd.HitMarker ? 0 : rd.End;
-            }
+            JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
         }
         cnt = cnt - 1;
         if (cnt < zpb) {
@@ -136,26 +135,7 @@ internal static class JpegProgressive {
         int k = ss;
         while (k <= se) {
             if (cnt < 32) {
-                while (cnt <= 56 && pos < lim) {
-                    int b = data[pos] & 255;
-                    if (b == 255) {
-                        break;
-                    }
-                    buf = (buf << 8) | (ulong)b;
-                    cnt = cnt + 8;
-                    pos = pos + 1;
-                }
-                if (cnt < 32) {
-                    rd.Pos = pos;
-                    rd.BitBuf = buf;
-                    rd.BitCount = cnt;
-                    rd.FillBits(57);
-                    pos = rd.Pos;
-                    buf = rd.BitBuf;
-                    cnt = rd.BitCount;
-                    zpb = rd.ZeroPadBits;
-                    lim = rd.HitMarker ? 0 : rd.End;
-                }
+                JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
             }
             int peek = (int)(buf >> (cnt - 9)) & 511;
             int f = tab[512 + peek];
@@ -242,26 +222,7 @@ internal static class JpegProgressive {
         if (eobRun == 0) {
             while (k <= se) {
                 if (cnt < 32) {
-                    while (cnt <= 56 && pos < lim) {
-                        int b = data[pos] & 255;
-                        if (b == 255) {
-                            break;
-                        }
-                        buf = (buf << 8) | (ulong)b;
-                        cnt = cnt + 8;
-                        pos = pos + 1;
-                    }
-                    if (cnt < 32) {
-                        rd.Pos = pos;
-                        rd.BitBuf = buf;
-                        rd.BitCount = cnt;
-                        rd.FillBits(57);
-                        pos = rd.Pos;
-                        buf = rd.BitBuf;
-                        cnt = rd.BitCount;
-                        zpb = rd.ZeroPadBits;
-                        lim = rd.HitMarker ? 0 : rd.End;
-                    }
+                    JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
                 }
                 int rs = tab[(int)(buf >> (cnt - 9)) & 511];
                 if (rs == 0) {
@@ -304,35 +265,8 @@ internal static class JpegProgressive {
                 while (k <= se) {
                     int coef = cf[cfOff + k];
                     if (coef != 0) {
-                        if (cnt < 32) {
-                            while (cnt <= 56 && pos < lim) {
-                                int b = data[pos] & 255;
-                                if (b == 255) {
-                                    break;
-                                }
-                                buf = (buf << 8) | (ulong)b;
-                                cnt = cnt + 8;
-                                pos = pos + 1;
-                            }
-                            if (cnt < 32) {
-                                rd.Pos = pos;
-                                rd.BitBuf = buf;
-                                rd.BitCount = cnt;
-                                rd.FillBits(57);
-                                pos = rd.Pos;
-                                buf = rd.BitBuf;
-                                cnt = rd.BitCount;
-                                zpb = rd.ZeroPadBits;
-                                lim = rd.HitMarker ? 0 : rd.End;
-                            }
-                        }
-                        cnt = cnt - 1;
-                        if (cnt < zpb) {
+                        if (!JpegProgressive.RefineNonZeroCoef(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb, cf, cfOff + k, coef, p1, m1)) {
                             return false;
-                        }
-                        int bit = (int)(buf >> cnt) & 1;
-                        if (bit != 0 && (coef & p1) == 0) {
-                            cf[cfOff + k] = (short)(coef >= 0 ? coef + p1 : coef + m1);
                         }
                     } else {
                         r = r - 1;
@@ -355,35 +289,8 @@ internal static class JpegProgressive {
             while (k <= se) {
                 int coef = cf[cfOff + k];
                 if (coef != 0) {
-                    if (cnt < 32) {
-                        while (cnt <= 56 && pos < lim) {
-                            int b = data[pos] & 255;
-                            if (b == 255) {
-                                break;
-                            }
-                            buf = (buf << 8) | (ulong)b;
-                            cnt = cnt + 8;
-                            pos = pos + 1;
-                        }
-                        if (cnt < 32) {
-                            rd.Pos = pos;
-                            rd.BitBuf = buf;
-                            rd.BitCount = cnt;
-                            rd.FillBits(57);
-                            pos = rd.Pos;
-                            buf = rd.BitBuf;
-                            cnt = rd.BitCount;
-                            zpb = rd.ZeroPadBits;
-                            lim = rd.HitMarker ? 0 : rd.End;
-                        }
-                    }
-                    cnt = cnt - 1;
-                    if (cnt < zpb) {
+                    if (!JpegProgressive.RefineNonZeroCoef(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb, cf, cfOff + k, coef, p1, m1)) {
                         return false;
-                    }
-                    int bit = (int)(buf >> cnt) & 1;
-                    if (bit != 0 && (coef & p1) == 0) {
-                        cf[cfOff + k] = (short)(coef >= 0 ? coef + p1 : coef + m1);
                     }
                 }
                 k = k + 1;

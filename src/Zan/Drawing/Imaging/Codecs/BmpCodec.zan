@@ -1,7 +1,6 @@
 // BmpCodec.zan: Pure-Zan BMP decoder/encoder (16/24/32-bit BI_RGB /
 // BI_BITFIELDS / BI_ALPHABITFIELDS, top-down & bottom-up).
 
-using System;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

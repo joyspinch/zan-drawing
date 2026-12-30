@@ -4,8 +4,6 @@
 // ALPH plane spatial unfilters (none / horizontal / vertical / gradient).
 // Integer-only; one row of packed U|V<<16 accumulators per call.
 
-using System.Threading;
-using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing.Imaging.Codecs.Webp;
 

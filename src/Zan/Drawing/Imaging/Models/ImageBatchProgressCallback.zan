@@ -1,0 +1,4 @@
+
+namespace Zan.Drawing.Imaging;
+
+public delegate void ImageBatchProgressCallback(int completed, int total, string inputPath, bool succeeded);

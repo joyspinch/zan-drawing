@@ -1,6 +1,5 @@
 // PnmCodec.zan: Pure-Zan Netpbm (PGM P2/P5, PPM P3/P6) decoder producing RGBA8888 DecodedImage.
 
-using System;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

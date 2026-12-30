@@ -1,7 +1,6 @@
 // TgaCodec.zan: Pure-Zan TGA decoder/encoder (uncompressed & RLE true-color
 // 15/16/24/32-bit and grayscale 8/16-bit, horizontal & vertical origin flags).
 
-using System;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

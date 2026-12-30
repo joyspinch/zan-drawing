@@ -1,4 +1,3 @@
-using System;
 using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing.Imaging;

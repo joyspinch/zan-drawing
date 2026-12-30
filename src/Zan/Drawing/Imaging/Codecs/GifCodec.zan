@@ -5,7 +5,6 @@
 // size 2..8, up to 12-bit 4096-entry dictionary, deferred clear), 4-pass
 // interlacing, and persistent RGBA8888 canvas composition.
 
-using System;
 using System.Collections.Generic;
 
 namespace Zan.Drawing.Imaging.Codecs;

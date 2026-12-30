@@ -5,7 +5,6 @@
 // YCbCr -> RGB transform for the common 4:2:0 / 4:2:2 / 4:4:4 layouts.
 
 using System;
-using System.Threading;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

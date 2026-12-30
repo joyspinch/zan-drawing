@@ -8,7 +8,6 @@
 //   serial path runs. Both give bit-identical planes.
 
 using System;
-using System.Threading;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

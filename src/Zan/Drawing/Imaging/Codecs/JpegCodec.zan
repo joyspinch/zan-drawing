@@ -6,7 +6,6 @@
 // fixed-point 8x8 Loeffler IDCT, arbitrary H/V sampling factors 1..4 (grayscale,
 // YCbCr 4:4:4 / 4:2:2 / 4:2:0, Adobe RGB/CMYK/YCCK), and RGBA8888 output.
 
-using System;
 
 namespace Zan.Drawing.Imaging.Codecs;
 

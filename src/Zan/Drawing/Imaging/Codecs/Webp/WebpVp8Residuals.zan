@@ -4,7 +4,6 @@
 // ParseResiduals / GetCoeffs / GetLargeValue exactly.
 
 using System.Numerics;
-using Zan.Drawing.Imaging.Codecs;
 
 namespace Zan.Drawing.Imaging.Codecs.Webp;
 
