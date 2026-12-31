@@ -10,6 +10,7 @@ namespace Zan.Drawing.Imaging.Codecs.Webp;
 internal static class WebpVp8Residuals {
     // GetLargeValue: token magnitude >= 2 (categories 1..6 with extra bits).
     private static int LargeValue(long[] st, byte[] data, int end, int[] pr, int p) {
+        unchecked {
         ulong value = (ulong)st[0];
         int bits = (int)st[1];
         int range = (int)st[2];
@@ -284,11 +285,13 @@ internal static class WebpVp8Residuals {
         st[1] = (long)bits;
         st[2] = (long)range;
         return v;
+        }
     }
 
     // Decodes the tokens of one 4x4 block starting at position n; returns the
     // index after the last non-zero coefficient (0 when the block is empty).
     private static int GetCoeffs(long[] st, byte[] data, int end, int[] zz, int[] pr, int[] bo, int t, int ctx, int dqDc, int dqAc, int n, int[] output, int outOff) {
+        unchecked {
         ulong value = (ulong)st[0];
         int bits = (int)st[1];
         int range = (int)st[2];
@@ -425,11 +428,13 @@ internal static class WebpVp8Residuals {
         st[1] = (long)bits;
         st[2] = (long)range;
         return result;
+        }
     }
 
     // WebpVp8BoolReader.LoadNewBytes on the state block: 56-bit refill while
     // eight bytes remain, then byte by byte, then one zero byte before Eof.
     private static void Refill(long[] st, byte[] data, int end) {
+        unchecked {
         int pos = (int)st[3];
         ulong value = (ulong)st[0];
         long bits = st[1];
@@ -454,6 +459,7 @@ internal static class WebpVp8Residuals {
             st[4] = 1L;
         } else {
             st[1] = 0L;
+        }
         }
     }
 
@@ -520,7 +526,7 @@ internal static class WebpVp8Residuals {
             }
             tnz = tnz >> 4;
             lnz = (lnz >> 1) | (l << 7);
-            nonZeroY = (nonZeroY << 8) | nzCoeffs;
+            unchecked { nonZeroY = (nonZeroY << 8) | nzCoeffs; }
         }
         int outT = tnz;
         int outL = lnz >> 4;
@@ -545,7 +551,7 @@ internal static class WebpVp8Residuals {
                 tnz = tnz >> 2;
                 lnz = (lnz >> 1) | (l << 5);
             }
-            nonZeroUv = nonZeroUv | (nzCoeffs << (4 * ch));
+            unchecked { nonZeroUv = nonZeroUv | (nzCoeffs << (4 * ch)); }
             outT = outT | ((tnz << 4) << ch);
             outL = outL | ((lnz & 0xf0) << ch);
         }

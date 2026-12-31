@@ -171,7 +171,9 @@ internal class ImageEncoder {
         // BITMAPINFOHEADER (40 bytes), top-down negative height
         ImageEncoder.WriteLe32(outBytes, 14, 40u);
         ImageEncoder.WriteLe32(outBytes, 18, (uint)w);
-        ImageEncoder.WriteLe32(outBytes, 22, (uint)(-h));
+        uint negH = 0u;
+        unchecked { negH = (uint)(-h); }
+        ImageEncoder.WriteLe32(outBytes, 22, negH);
         ImageEncoder.WriteLe16(outBytes, 26, 1);
         ImageEncoder.WriteLe16(outBytes, 28, bpp * 8);
         ImageEncoder.WriteLe32(outBytes, 30, 0u);
@@ -233,7 +235,7 @@ internal class ImageEncoder {
     // ---- JPEG Baseline (4:4:4 YCbCr, AAN 1D 分离式 8x8 FDCT) ----
     private static void JpgPutBits(BitWriter bw, uint bits, int n) {
         if (n <= 0) return;
-        bw.Acc = (bw.Acc << n) | (bits & ((1u << n) - 1u));
+        unchecked { bw.Acc = (bw.Acc << n) | (bits & ((1u << n) - 1u)); }
         bw.Count = bw.Count + n;
         while (bw.Count >= 8) {
             bw.Count = bw.Count - 8;
@@ -395,7 +397,7 @@ internal class ImageEncoder {
         prevDc[compIdx] = qcoef[0];
         if (diff == 0) {
             int n = dcSize[0];
-            acc = (acc << n) | (ulong)((uint)dcCode[0] & ((1u << n) - 1u));
+            unchecked { acc = (acc << n) | (ulong)((uint)dcCode[0] & ((1u << n) - 1u)); }
             cnt = cnt + n;
         } else {
             int absD = diff < 0 ? -diff : diff;
@@ -405,12 +407,12 @@ internal class ImageEncoder {
             int n1 = dcSize[s];
             int tot = n1 + s;
             ulong packed = (((ulong)((uint)dcCode[s] & ((1u << n1) - 1u))) << s) | (ulong)bits;
-            acc = (acc << tot) | packed;
+            unchecked { acc = (acc << tot) | packed; }
             cnt = cnt + tot;
         }
         if (cnt >= 32) {
             cnt = cnt - 32;
-            uint top32 = (uint)(acc >> cnt);
+            uint top32 = (uint)((acc >> cnt) & 0xFFFFFFFFUL);
             uint inv = ~top32;
             bool hasFf;
             unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
@@ -441,11 +443,11 @@ internal class ImageEncoder {
                 idx = idx + 1;
             }
             while (zeros >= 16) {
-                acc = (acc << zrlSize) | zrlBits;
+                unchecked { acc = (acc << zrlSize) | zrlBits; }
                 cnt = cnt + zrlSize;
                 if (cnt >= 32) {
                     cnt = cnt - 32;
-                    uint top32 = (uint)(acc >> cnt);
+                    uint top32 = (uint)((acc >> cnt) & 0xFFFFFFFFUL);
                     uint inv = ~top32;
                     bool hasFf;
                     unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
@@ -474,11 +476,11 @@ internal class ImageEncoder {
             int na = acSize[sym];
             int tot = na + s;
             ulong packed = (((ulong)((uint)acCode[sym] & ((1u << na) - 1u))) << s) | (ulong)bits;
-            acc = (acc << tot) | packed;
+            unchecked { acc = (acc << tot) | packed; }
             cnt = cnt + tot;
             if (cnt >= 32) {
                 cnt = cnt - 32;
-                uint top32 = (uint)(acc >> cnt);
+                uint top32 = (uint)((acc >> cnt) & 0xFFFFFFFFUL);
                 uint inv = ~top32;
                 bool hasFf;
                 unchecked { hasFf = ((inv - 0x01010101u) & ~inv & 0x80808080u) != 0u; }
@@ -498,7 +500,7 @@ internal class ImageEncoder {
         }
         if (lastNz < 63) {
             int ne = acSize[0];
-            acc = (acc << ne) | (ulong)((uint)acCode[0] & ((1u << ne) - 1u));
+            unchecked { acc = (acc << ne) | (ulong)((uint)acCode[0] & ((1u << ne) - 1u)); }
             cnt = cnt + ne;
         }
         while (cnt >= 8) {

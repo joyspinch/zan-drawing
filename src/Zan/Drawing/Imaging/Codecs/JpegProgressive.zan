@@ -18,7 +18,7 @@ internal static class JpegProgressive {
             if (b == 255) {
                 break;
             }
-            buf = (buf << 8) | (ulong)b;
+            unchecked { buf = (buf << 8) | (ulong)b; }
             cnt = cnt + 8;
             pos = pos + 1;
         }
@@ -43,9 +43,9 @@ internal static class JpegProgressive {
         if (cnt < zpb) {
             return false;
         }
-        int bit = (int)(buf >> cnt) & 1;
+        int bit = (int)((buf >> cnt) & 1UL);
         if (bit != 0 && (coef & p1) == 0) {
-            cf[idx] = (short)(coef >= 0 ? coef + p1 : coef + m1);
+            cf[idx] = (short)JpegDecoderState.ClampCoeff(coef >= 0 ? coef + p1 : coef + m1);
         }
         return true;
     }
@@ -61,9 +61,9 @@ internal static class JpegProgressive {
         if (cnt < 32) {
             JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
         }
-        int t = tab[(int)(buf >> (cnt - 9)) & 511];
+        int t = tab[(int)((buf >> (cnt - 9)) & 511UL)];
         if (t == 0) {
-            t = JpegHuffTable.DecodeSlowPacked(tab, (int)(buf >> (cnt - 16)) & 65535);
+            t = JpegHuffTable.DecodeSlowPacked(tab, (int)((buf >> (cnt - 16)) & 65535UL));
             if (t < 0) {
                 return false;
             }
@@ -82,12 +82,12 @@ internal static class JpegProgressive {
             if (cnt < zpb) {
                 return false;
             }
-            int raw = (int)(buf >> cnt) & ((1 << t) - 1);
+            int raw = (int)((buf >> cnt) & ((1UL << t) - 1UL));
             diff = raw < (1 << (t - 1)) ? raw - ((1 << t) - 1) : raw;
         }
         int p = preds[predIdx] + diff;
         preds[predIdx] = p;
-        cf[cfOff] = (short)(p << al);
+        cf[cfOff] = (short)JpegDecoderState.ClampCoeff(p << al);
         rd.Pos = pos;
         rd.BitBuf = buf;
         rd.BitCount = cnt;
@@ -109,9 +109,9 @@ internal static class JpegProgressive {
         if (cnt < zpb) {
             return false;
         }
-        int bit = (int)(buf >> cnt) & 1;
+        int bit = (int)((buf >> cnt) & 1UL);
         if (bit != 0) {
-            cf[cfOff] = (short)(cf[cfOff] | (1 << al));
+            cf[cfOff] = (short)JpegDecoderState.ClampCoeff((int)cf[cfOff] | (1 << al));
         }
         rd.Pos = pos;
         rd.BitBuf = buf;
@@ -137,7 +137,7 @@ internal static class JpegProgressive {
             if (cnt < 32) {
                 JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
             }
-            int peek = (int)(buf >> (cnt - 9)) & 511;
+            int peek = (int)((buf >> (cnt - 9)) & 511UL);
             int f = tab[512 + peek];
             if (f != 0) {
                 cnt = cnt - (f & 255);
@@ -148,13 +148,13 @@ internal static class JpegProgressive {
                 if (k > se) {
                     return false;
                 }
-                cf[cfOff + k] = (short)((f >> 16) * (1 << al));
+                cf[cfOff + k] = (short)JpegDecoderState.ClampCoeff((f >> 16) * (1 << al));
                 k = k + 1;
                 continue;
             }
             int rs = tab[peek];
             if (rs == 0) {
-                rs = JpegHuffTable.DecodeSlowPacked(tab, (int)(buf >> (cnt - 16)) & 65535);
+                rs = JpegHuffTable.DecodeSlowPacked(tab, (int)((buf >> (cnt - 16)) & 65535UL));
                 if (rs < 0) {
                     return false;
                 }
@@ -174,7 +174,7 @@ internal static class JpegProgressive {
                         if (cnt < zpb) {
                             return false;
                         }
-                        int extra = (int)(buf >> cnt) & ((1 << r) - 1);
+                        int extra = (int)((buf >> cnt) & ((1UL << r) - 1UL));
                         run = run + extra;
                     }
                     eob[0] = run - 1;
@@ -194,9 +194,9 @@ internal static class JpegProgressive {
             if (cnt < zpb) {
                 return false;
             }
-            int raw = (int)(buf >> cnt) & ((1 << s) - 1);
+            int raw = (int)((buf >> cnt) & ((1UL << s) - 1UL));
             int val = raw < (1 << (s - 1)) ? raw - ((1 << s) - 1) : raw;
-            cf[cfOff + k] = (short)(val * (1 << al));
+            cf[cfOff + k] = (short)JpegDecoderState.ClampCoeff(val * (1 << al));
             k = k + 1;
         }
         rd.Pos = pos;
@@ -224,9 +224,9 @@ internal static class JpegProgressive {
                 if (cnt < 32) {
                     JpegProgressive.RefillBits(rd, data, ref pos, ref lim, ref buf, ref cnt, ref zpb);
                 }
-                int rs = tab[(int)(buf >> (cnt - 9)) & 511];
+                int rs = tab[(int)((buf >> (cnt - 9)) & 511UL)];
                 if (rs == 0) {
-                    rs = JpegHuffTable.DecodeSlowPacked(tab, (int)(buf >> (cnt - 16)) & 65535);
+                    rs = JpegHuffTable.DecodeSlowPacked(tab, (int)((buf >> (cnt - 16)) & 65535UL));
                     if (rs < 0) {
                         return false;
                     }
@@ -247,7 +247,7 @@ internal static class JpegProgressive {
                     if (cnt < zpb) {
                         return false;
                     }
-                    int sign = (int)(buf >> cnt) & 1;
+                    int sign = (int)((buf >> cnt) & 1UL);
                     newVal = sign != 0 ? p1 : m1;
                 } else if (r != 15) {
                     int run = 1 << r;
@@ -256,7 +256,7 @@ internal static class JpegProgressive {
                         if (cnt < zpb) {
                             return false;
                         }
-                        int extra = (int)(buf >> cnt) & ((1 << r) - 1);
+                        int extra = (int)((buf >> cnt) & ((1UL << r) - 1UL));
                         run = run + extra;
                     }
                     eobRun = run;

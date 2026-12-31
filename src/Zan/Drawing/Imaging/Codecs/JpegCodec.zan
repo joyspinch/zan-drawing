@@ -209,7 +209,7 @@ internal class JpegBitReader {
     public void FillBits(int need) {
         while (this.BitCount < need) {
             if (this.HitMarker || this.Pos >= this.End) {
-                this.BitBuf = this.BitBuf << 8;
+                unchecked { this.BitBuf = this.BitBuf << 8; }
                 this.BitCount = this.BitCount + 8;
                 this.ZeroPadBits = this.ZeroPadBits + 8;
                 continue;
@@ -227,18 +227,18 @@ internal class JpegBitReader {
                 }
                 if (next == 0) {
                     // Byte-stuffed literal 0xFF
-                    this.BitBuf = (this.BitBuf << 8) | 255UL;
+                    unchecked { this.BitBuf = (this.BitBuf << 8) | 255UL; }
                     this.BitCount = this.BitCount + 8;
                 } else {
                     // Encountered a marker inside entropy stream
                     this.HitMarker = true;
                     this.Marker = next;
-                    this.BitBuf = this.BitBuf << 8;
+                    unchecked { this.BitBuf = this.BitBuf << 8; }
                     this.BitCount = this.BitCount + 8;
                     this.ZeroPadBits = this.ZeroPadBits + 8;
                 }
             } else {
-                this.BitBuf = (this.BitBuf << 8) | (ulong)b;
+                unchecked { this.BitBuf = (this.BitBuf << 8) | (ulong)b; }
                 this.BitCount = this.BitCount + 8;
             }
         }

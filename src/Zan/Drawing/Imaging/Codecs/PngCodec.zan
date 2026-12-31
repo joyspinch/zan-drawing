@@ -543,7 +543,7 @@ public class PngCodec {
     }
 
     private static uint ComputeCrc32(byte[] data, int offset, int length) {
-        return (uint)Buffer.Crc32(data, offset, length);
+        unchecked { return (uint)Buffer.Crc32(data, offset, length); }
     }
 
     private static uint ComputeAdler32(byte[] data, int offset, int length) {

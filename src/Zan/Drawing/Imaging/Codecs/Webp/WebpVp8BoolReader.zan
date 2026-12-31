@@ -51,7 +51,7 @@ internal class WebpVp8BoolReader {
 
     public long[] SaveState() {
         long[] st = this.State;
-        st[0] = (long)this.Value;
+        unchecked { st[0] = (long)this.Value; }
         st[1] = (long)this.Bits;
         st[2] = (long)this.Range;
         st[3] = (long)this.Pos;
@@ -61,7 +61,7 @@ internal class WebpVp8BoolReader {
 
     public void LoadState() {
         long[] st = this.State;
-        this.Value = (ulong)st[0];
+        unchecked { this.Value = (ulong)st[0]; }
         this.Bits = (int)st[1];
         this.Range = (int)st[2];
         this.Pos = (int)st[3];
@@ -69,6 +69,7 @@ internal class WebpVp8BoolReader {
     }
 
     public void LoadNewBytes() {
+        unchecked {
         int p = this.Pos;
         if (p + 8 <= this.End) {
             byte[] d = this.Data;
@@ -95,9 +96,11 @@ internal class WebpVp8BoolReader {
         } else {
             this.Bits = 0;
         }
+        }
     }
 
     public int GetBit(int prob) {
+        unchecked {
         int range = this.Range;
         if (this.Bits < 0) {
             this.LoadNewBytes();
@@ -117,13 +120,14 @@ internal class WebpVp8BoolReader {
         this.Bits = pos - shift;
         this.Range = (range << shift) - 1;
         return bit;
+        }
     }
 
     public int GetValue(int bits) {
         int v = 0;
         while (bits > 0) {
             bits = bits - 1;
-            v = v | (this.GetBit(128) << bits);
+            unchecked { v = v | (this.GetBit(128) << bits); }
         }
         return v;
     }

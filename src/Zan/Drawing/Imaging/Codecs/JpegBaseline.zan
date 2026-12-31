@@ -29,7 +29,7 @@ internal static class JpegBaseline {
             if (b == 255) {
                 break;
             }
-            buf = (buf << 8) | (ulong)b;
+            unchecked { buf = (buf << 8) | (ulong)b; }
             cnt = cnt + 8;
             pos = pos + 1;
         }
@@ -46,9 +46,9 @@ internal static class JpegBaseline {
         }
 
         // DC: category code then `cat` raw bits.
-        int e = dcTab[(int)(buf >> (cnt - 9)) & 511];
+        int e = dcTab[(int)((buf >> (cnt - 9)) & 511UL)];
         if (e == 0) {
-            e = JpegHuffTable.DecodeSlowPacked(dcTab, (int)(buf >> (cnt - 16)) & 65535);
+            e = JpegHuffTable.DecodeSlowPacked(dcTab, (int)((buf >> (cnt - 16)) & 65535UL));
             if (e < 0) {
                 return -1;
             }
@@ -67,7 +67,7 @@ internal static class JpegBaseline {
             if (cnt < zpb) {
                 return -1;
             }
-            int raw = (int)(buf >> cnt) & ((1 << dcCat) - 1);
+            int raw = (int)((buf >> cnt) & ((1UL << dcCat) - 1UL));
             diff = raw < (1 << (dcCat - 1)) ? raw - ((1 << dcCat) - 1) : raw;
         }
         int pred = preds[predIdx] + diff;
@@ -83,7 +83,7 @@ internal static class JpegBaseline {
                     if (b == 255) {
                         break;
                     }
-                    buf = (buf << 8) | (ulong)b;
+                    unchecked { buf = (buf << 8) | (ulong)b; }
                     cnt = cnt + 8;
                     pos = pos + 1;
                 }
@@ -99,7 +99,7 @@ internal static class JpegBaseline {
                     lim = rd.HitMarker ? 0 : rd.End;
                 }
             }
-            int peek = (int)(buf >> (cnt - 9)) & 511;
+            int peek = (int)((buf >> (cnt - 9)) & 511UL);
             int f = acTab[512 + peek];
             if (f != 0) {
                 cnt = cnt - (f & 255);
@@ -118,7 +118,7 @@ internal static class JpegBaseline {
             }
             int a = acTab[peek];
             if (a == 0) {
-                a = JpegHuffTable.DecodeSlowPacked(acTab, (int)(buf >> (cnt - 16)) & 65535);
+                a = JpegHuffTable.DecodeSlowPacked(acTab, (int)((buf >> (cnt - 16)) & 65535UL));
                 if (a < 0) {
                     return -1;
                 }
@@ -144,7 +144,7 @@ internal static class JpegBaseline {
             if (cnt < zpb) {
                 return -1;
             }
-            int rawAc = (int)(buf >> cnt) & ((1 << s) - 1);
+            int rawAc = (int)((buf >> cnt) & ((1UL << s) - 1UL));
             int val = rawAc < (1 << (s - 1)) ? rawAc - ((1 << s) - 1) : rawAc;
             int vq = val * qt[qtOff + k];
             blk[zz[k]] = vq < -32768 ? -32768 : (vq > 32767 ? 32767 : vq);
@@ -164,6 +164,7 @@ internal static class JpegBaseline {
     // IDCT of blk (natural order) into dst[dstOff..] (row stride `stride`), then clears blk.
     // kind 0 = DC only (the full transform reduces to one value), else general.
     public static void Idct(int[] blk, int[] tmp, byte[] dst, int dstOff, int stride, int kind) {
+        unchecked {
         int bias = 16842752; // (128 << 17) + (1 << 16)
         if (kind == 0) {
             int d0 = blk[0];
@@ -324,6 +325,7 @@ internal static class JpegBaseline {
             dst[o + 5] = JpegBaseline.Clamp((x2 - o1) >> 17);
             dst[o + 3] = JpegBaseline.Clamp((x3 + o0) >> 17);
             dst[o + 4] = JpegBaseline.Clamp((x3 - o0) >> 17);
+        }
         }
     }
 
